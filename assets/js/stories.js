@@ -129,7 +129,7 @@
     }
     const search = (q) => `https://itunes.apple.com/search?media=music&entity=song&limit=15&country=PL&term=${encodeURIComponent(q)}`;
     const art = (u) => (u ? u.replace(/\/\d+x\d+bb\./, '/400x400bb.') : null);
-    function pick(results, title, artist) {
+    function pick(results, title, artist, minRepeat) {
       const nt = norm(title);
       const na = norm(artist);
       const cands = [];
@@ -153,12 +153,44 @@
         if (exact.length) {
           const cnt = new Map();
           exact.forEach((x) => cnt.set(x.ra, (cnt.get(x.ra) || 0) + 1));
-          const top = [...cnt.entries()].sort((a, b) => b[1] - a[1] || exact.findIndex((x) => x.ra === a[0]) - exact.findIndex((x) => x.ra === b[0]))[0][0];
+          const [top, times] = [...cnt.entries()].sort((a, b) => b[1] - a[1] || exact.findIndex((x) => x.ra === a[0]) - exact.findIndex((x) => x.ra === b[0]))[0];
+          if (times < (minRepeat || 1)) return null; // każdy wykonawca po razie: nie wiadomo, który to ten
           const hit = exact.find((x) => x.ra === top);
           return { r: hit.r, s: 4 };
         }
+        if (minRepeat > 1) return null;
       }
       return cands.sort((a, b) => b.s - a.s)[0];
+    }
+    /* Okładka jako mały obrazek 12×12: ta sama okładka w Spotify i iTunes daje prawie te same kolory */
+    async function coverVec(src) {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = 12;
+      c.height = 12;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, 12, 12);
+      return g.getImageData(0, 0, 12, 12).data;
+    }
+    function coverSim(a, b) {
+      let d = 0;
+      for (let i = 0; i < a.length; i += 4) d += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+      return 1 - d / ((a.length / 4) * 3 * 255);
+    }
+    async function coverMatch(results, title, spVec) {
+      const nt = norm(title);
+      const cands = (results || []).filter((r) => r && r.previewUrl && r.kind === 'song' && r.artworkUrl100 && (norm(r.trackName) === nt || norm(r.trackName).startsWith(nt))).slice(0, 6);
+      let best = null;
+      for (const r of cands) {
+        try {
+          const v = await coverVec(await toDataUrl(r.artworkUrl100));
+          const sim = coverSim(spVec, v);
+          if (!best || sim > best.sim) best = { r, sim };
+        } catch (err) { /* okładka się nie wczytała */ }
+      }
+      return best && best.sim >= 0.86 ? best.r : null;
     }
     const fromItunes = (r) => ({ title: r.trackName, artist: r.artistName, cover: art(r.artworkUrl100), preview: r.previewUrl });
     async function resolveOne(song) {
@@ -186,16 +218,20 @@
           else if (src === 'sl') return null; // skrócony link do albumu albo playlisty
         } catch (err) { /* bez tytułu ze Spotify zostaje podgląd linku */ }
         if (!title || !spId) return null;
+        // Spotify nie podaje przeglądarce wykonawcy. Bierzemy go z iTunes tylko wtedy, gdy na pewno chodzi o ten sam utwór:
+        // okładka wygląda tak samo albo ten sam wykonawca ma ten tytuł w kilku wydaniach. Inaczej wykonawcy nie pokazujemy.
         let fb = null;
+        let coverData = null;
+        try { if (cover) coverData = await toDataUrl(cover); } catch (err) { coverData = null; }
         try {
           const j = await getJSON(search(artist ? `${title} ${artist}` : title));
-          const b = pick(j.results, title, artist);
-          if (b && b.s >= 2) fb = b.r;
-        } catch (err) { /* bez zapasu z iTunes */ }
+          if (coverData) { try { fb = await coverMatch(j.results, title, await coverVec(coverData)); } catch (err) { fb = null; } }
+          if (!fb) { const b = pick(j.results, title, artist, artist ? 1 : 2); if (b && b.s >= 2) fb = b.r; }
+        } catch (err) { /* bez iTunes */ }
         out = {
           title,
-          artist: artist || (fb ? fb.artistName : 'Spotify'),
-          cover: cover || (fb ? art(fb.artworkUrl100) : null),
+          artist: artist || (fb ? fb.artistName : ''),
+          cover: coverData || cover || (fb ? art(fb.artworkUrl100) : null),
           preview: fb ? fb.previewUrl : null,
           sp: spId,
         };
@@ -524,7 +560,7 @@
       const { x, r } = o;
       const hint = splitHint(x.t);
       const title = r ? r.title : hint[0] || SRC_LABEL[x.k.slice(0, 2)];
-      const sub = r ? r.artist : hint[1] || (x.s ? `od: ${x.s}` : 'z Twoich wiadomości');
+      const sub = (r && r.artist) || hint[1] || (x.s ? `od: ${x.s}` : SRC_LABEL[x.k.slice(0, 2)] || 'z Twoich wiadomości');
       return `<button class="song${r && r.preview ? '' : ' is-mute'}" data-song="${o.i}" data-a="rise" style="--d:${450 + j * 130}ms">
           <span class="song__n">${j + 1}</span>
           <span class="song__cover">${r && r.cover ? `<img src="${esc(r.cover)}" alt="" referrerpolicy="no-referrer">` : ICON.note}</span>
@@ -1377,7 +1413,7 @@
       const p = music.player && music.player.current;
       if (music.state === 'loading') return `<span class="eq is-wait" aria-hidden="true"><i></i><i></i><i></i></span><span>Szukam piosenek…</span>`;
       if (p && (music.state === 'on' || music.state === 'paused')) {
-        return `${music.state === 'on' ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : `<span class="mk-ico">${ICON.soundOff}</span>`}<span><b>${esc(p.title)}</b> <span class="dot">·</span> ${esc(p.artist)}</span>`;
+        return `${music.state === 'on' ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : `<span class="mk-ico">${ICON.soundOff}</span>`}<span><b>${esc(p.title)}</b>${p.artist ? ` <span class="dot">·</span> ${esc(p.artist)}` : ''}</span>`;
       }
       if (music.state === 'off') return `<span class="mk-ico">${ICON.note}</span><span><b>Włącz muzykę</b> <span class="dot">·</span> ${fmt(songs.length)} ${plural(songs.length, 'piosenka', 'piosenki', 'piosenek')} z rozmów</span>`;
       return mark;
