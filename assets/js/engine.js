@@ -139,6 +139,19 @@ function fold(s) {
 }
 
 const RE_URL = /\bhttps?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+/gi;
+/* Linki do muzyki: Spotify (utwór), YouTube / YouTube Music, Apple Music (utwór) */
+const RE_SPOTIFY = /(?:open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/|embed\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/g;
+const RE_YOUTUBE = /(?:youtube\.com\/(?:watch\?(?:[^\s#]*?&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/g;
+const RE_APPLE = /music\.apple\.com\/[a-z]{2}\/(?:album\/[^\s?]*\?(?:[^\s#]*?&)?i=|song\/(?:[^\s/?]+\/)?)(\d{5,})/g;
+function musicKeys(str, out) {
+  if (!str) return out;
+  for (const [re, pre] of [[RE_SPOTIFY, 'sp:'], [RE_YOUTUBE, 'yt:'], [RE_APPLE, 'am:']]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(str))) { const k = pre + m[1]; if (!out.includes(k)) out.push(k); }
+  }
+  return out;
+}
 const RE_PICTO = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 const RE_PICTO_G = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 const RE_EMOTICON = /(?:^|\s)(x+d+|:-?d+|:-?\)+|;-?\)+|:-?\(+|:-?p+|<3+|:\*+|:\/+|\^\^|:o)(?=\s|$|[!?.,])/gi;
@@ -347,6 +360,15 @@ function normalizeMessage(m) {
     msg.ln = urls ? urls.length : 0;
   }
   if (shareLink && !msg.ln) msg.ln = 1;
+  if (msg.ln) {
+    const mu = musicKeys(shareLink ? m.share.link : '', musicKeys(msg.t, []));
+    if (mu.length) {
+      msg.mu = mu.slice(0, 4);
+      // Eksport z Facebooka czasem dopisuje tytuł podglądu linku
+      const st = m.share && typeof m.share.share_text === 'string' ? fixText(m.share.share_text).trim() : '';
+      if (st && st.length <= 160) msg.mt = st;
+    }
+  }
   const hasMedia = msg.ph + msg.vi + msg.au + msg.gi + msg.st + msg.fi + msg.mx + msg.ln > 0;
   if (!msg.t && !hasMedia) { msg.k = m.sticker ? 'msg' : 'sys'; }
   return msg;
@@ -623,6 +645,19 @@ function cutStart(stamps) {
   return sessions[0] >= 2 * median(sessions) ? first : null;
 }
 
+/* Najczęściej wysyłane piosenki: [{k, n, ts, s, t}] (t = tytuł z podglądu linku, jeśli był) */
+function songList(map, limit = 8) {
+  return [...map.entries()]
+    .sort((a, b) => b[1].n - a[1].n || a[1].ts - b[1].ts)
+    .slice(0, limit)
+    .map(([k, v]) => ({ k, n: v.n, ts: v.ts, s: v.s || null, t: v.t || null }));
+}
+function addSongs(map, m, who) {
+  for (const k of m.mu) {
+    const cur = map.get(k);
+    if (cur) { cur.n++; if (!cur.t && m.mt) cur.t = m.mt; } else map.set(k, { n: 1, ts: m.ts, s: who, t: m.mt || null });
+  }
+}
 function median(arr) {
   if (!arr.length) return null;
   const s = Float64Array.from(arr).sort();
@@ -699,6 +734,8 @@ function computeStats(all, opts) {
   for (const lw of LITTLE_WORDS) littleAll[lw.id] = 0;
   let words = 0;
   let laughMsgs = 0;
+  const songMap = new Map();
+  let songLinks = 0;
 
   let prev = null;
   let burstLen = 0;
@@ -717,6 +754,7 @@ function computeStats(all, opts) {
     if (m._h < 5) p.night++;
     if (m._h >= 5 && m._h < 9) p.morning++;
     p.photos += m.ph; p.videos += m.vi; p.audio += m.au; p.gifs += m.gi; p.stickers += m.st; p.files += m.fi; p.mixed += m.mx; p.links += m.ln;
+    if (m.mu) { songLinks += m.mu.length; addSongs(songMap, m, p.short); }
 
     // sesje, odpowiedzi, serie
     if (!prev || m.ts - prev.ts > SESSION_GAP) {
@@ -949,6 +987,8 @@ function computeStats(all, opts) {
     monologue: longestBurst.len >= 5 ? { len: longestBurst.len, who: longestBurst.who, ts: longestBurst.ts } : null,
     sessions,
     personas,
+    songs: songList(songMap),
+    songLinks,
   };
 }
 
@@ -1130,6 +1170,7 @@ function overallAcc() {
     reactGiven: 0, reactRecv: 0, reactMap: new Map(), unsent: 0,
     youResp: [], themResp: [], dmSessions: 0, dmStarts: 0, burstSum: 0, burstN: 0,
     first: null,
+    songMap: new Map(), songLinks: 0,
   };
 }
 
@@ -1189,6 +1230,7 @@ function addThread(A, t, all, year, self) {
     else if (prev && prev.s === self) { A.burstSum += burst; A.burstN++; }
     prev = m;
 
+    if (m.mu) { A.songLinks += m.mu.length; addSongs(A.songMap, m, mine ? null : ci); }
     if (!mine) { A.received++; A.senders.add(m.s); continue; }
 
     // Twoje wiadomości
@@ -1408,6 +1450,8 @@ function finishOverall(A, opts) {
     reactions: { given: A.reactGiven, recv: A.reactRecv, top: top(A.reactMap, 4).map(([e, n]) => ({ e: displayEmoji(e), n })) },
     startShare: A.dmSessions >= 8 ? A.dmStarts / A.dmSessions : null,
     traits,
+    songs: songList(A.songMap).map((x) => Object.assign(x, { s: x.s == null ? null : nameOf(x.s) })),
+    songLinks: A.songLinks,
   };
 }
 

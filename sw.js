@@ -4,19 +4,21 @@
  * Najpierw sieć (zawsze najnowsza wersja), w razie braku sieci kopia.
  * Nie dotyka zapytań "__ping" (sprawdzanie trybu samolotowego).
  */
-const CACHE = 'mw-v7';
+const CACHE = 'mw-v9';
 const CORE = [
   './',
   'index.html',
-  'assets/css/fonts.css?v=7',
-  'assets/css/stories.css?v=7',
-  'assets/css/app.css?v=7',
-  'assets/js/stories.js?v=7',
-  'assets/js/exporter.js?v=7',
-  'assets/js/demo.js?v=7',
-  'assets/js/app.js?v=7',
-  'assets/js/engine.js?v=7',
-  'assets/js/count.js?v=7',
+  'assets/css/fonts.css?v=9',
+  'assets/css/stories.css?v=9',
+  'assets/css/app.css?v=9',
+  'assets/css/home-2026.css?v=9',
+  'assets/js/stories.js?v=9',
+  'assets/js/exporter.js?v=9',
+  'assets/js/demo.js?v=9',
+  'assets/js/app.js?v=9',
+  'assets/js/engine.js?v=9',
+  'assets/js/count.js?v=9',
+  'assets/js/qr.js?v=9',
   'assets/fonts/anybody-latin.woff2',
   'assets/fonts/anybody-latin-ext.woff2',
   'assets/fonts/figtree-latin.woff2',

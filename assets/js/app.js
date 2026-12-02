@@ -5,7 +5,15 @@
 (function () {
   'use strict';
 
-  const VERSION = 7;
+  const VERSION = 9;
+  /*
+   * Co się dzieje po policzeniu statystyk:
+   *   false: na czas zmiany wyglądu kart statystyk nie pokazujemy. Pojawia się kod QR,
+   *          który na telefonie otwiera komunikat, że podsumowanie będzie niedługo.
+   *   true:  kod QR niesie same statystyki (w części adresu po #, której przeglądarka nie wysyła
+   *          do serwera) i otwiera karty na telefonie; obok przycisk „Pokaż na komputerze”.
+   */
+  const SUMMARY_READY = true;
   const $ = (s, r = document) => r.querySelector(s);
   const { fmt, plural } = window.WrappedStories;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -259,12 +267,19 @@
     window.scrollTo(0, 0);
     if (push) history.pushState({ v: 'pick' }, '', '#rozmowy');
   }
-  if (location.hash === '#rozmowy' || location.hash === '#karty') history.replaceState({ v: 'home' }, '', location.pathname + location.search);
+  if (location.hash === '#rozmowy' || location.hash === '#karty' || location.hash === '#kod') history.replaceState({ v: 'home' }, '', location.pathname + location.search);
   else history.replaceState({ v: 'home' }, '', location.href);
 
   window.addEventListener('popstate', (e) => {
     const v = (e.state && e.state.v) || 'home';
     if (S.stories && v !== 'cards') { S.stories.destroy(); S.stories = null; }
+    if (v === 'qr') {
+      if (S.handStats) { openHand(); return; }
+      closeHand();
+      if (S.list) { history.replaceState({ v: 'pick' }, '', '#rozmowy'); renderMe(); renderList(false); showView('pick'); } else { history.replaceState({ v: 'home' }, '', location.pathname); showView('home'); }
+      return;
+    }
+    closeHand();
     if (v === 'cards' && !S.stories) { history.replaceState({ v: 'pick' }, '', '#rozmowy'); showView('pick'); return; }
     if (v === 'pick') {
       if (!S.list) { history.replaceState({ v: 'home' }, '', location.pathname); showView('home'); return; }
@@ -389,7 +404,7 @@
       });
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
       meMsg.textContent = '';
-      playStories(stats);
+      await showHandoff(stats);
     } catch (err) {
       console.error('overall error', err);
       meMsg.classList.add('is-err');
@@ -455,7 +470,7 @@
       });
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
       meta.innerHTML = old;
-      playStories(stats);
+      await showHandoff(stats);
     } catch (err) {
       console.error('generate error', err);
       meta.textContent = errorText(err);
@@ -473,7 +488,8 @@
     S.stories = window.WrappedStories.mount(stage, stats, {
       domain: location.hostname && !/^(localhost|127\.)/.test(location.hostname) ? location.hostname : 'wrapped.situus.pl',
       onClose: () => history.back(),
-      onAnother: () => { S.toSolo = stats.kind === 'overall'; history.back(); },
+      // Na telefonie (karty z kodu QR) nie ma wgranego pliku, więc nie ma z czego wybrać innej rozmowy
+      onAnother: S.list ? () => { S.toSolo = stats.kind === 'overall'; history.back(); } : null,
       exporter: {
         renderCard: X.renderCard,
         deliver: X.deliver,
@@ -484,6 +500,190 @@
       },
     });
   }
+
+  /* ---------------- Kod QR: podsumowanie na telefonie ---------------- */
+  const hand = $('#hand');
+  const handQr = $('#handQr');
+  const handGo = $('#handGo');
+  // Kod prowadzi na stronę na żywo także wtedy, gdy podgląd działa z localhost
+  const SITE = /^(localhost|127\.|\[::1\]|$)/.test(location.hostname)
+    ? 'https://wrapped.situus.pl/'
+    : `${location.origin}${location.pathname.replace(/[^/]*$/, '')}`;
+
+  // Do kodu jadą tylko pola, z których korzystają karty: im mniej danych, tym rzadszy kod i łatwiej go zeskanować.
+  const PERSON_KEYS = ['name', 'short', 'count', 'share', 'starters', 'enders', 'respMedian', 'respFast', 'questions', 'unsent', 'avgWords', 'reactGiven', 'night', 'nightShare'];
+  const pickKeys = (o, keys) => { const out = {}; for (const k of keys) if (o && o[k] != null) out[k] = o[k]; return out; };
+  function phoneStats(stats) {
+    const o = { ...stats };
+    for (const k of ['v', 'generatedAt', 'byWeekday', 'selfName', '_music']) delete o[k];
+    if (o.range) o.range = { firstEver: o.range.firstEver };
+    if (Array.isArray(o.people)) {
+      if (o.people.length > 10) o.peopleN = o.people.length;
+      o.people = o.people.slice(0, 10).map((p) => ({
+        ...pickKeys(p, PERSON_KEYS),
+        topEmoji: (p.topEmoji || []).slice(0, 1),
+        topWords: (p.topWords || []).slice(0, 3),
+        signature: (p.signature || []).slice(0, 3),
+      }));
+    }
+    if (Array.isArray(o.topPeople)) o.topPeople = o.topPeople.map((p) => pickKeys(p, ['short', 'n', 'share']));
+    if (Array.isArray(o.topGroups)) o.topGroups = o.topGroups.map((g) => pickKeys(g, ['name', 'n', 'people']));
+    if (o.resp && Array.isArray(o.resp.fastest)) o.resp = { ...o.resp, fastest: o.resp.fastest.map((p) => pickKeys(p, ['short', 'median'])) };
+    if (Array.isArray(o.songs)) o.songs = o.songs.slice(0, 5).map((x) => ({ k: x.k, n: x.n, s: x.s || null, t: x.t ? x.t.slice(0, 60) : null }));
+    if (o.first && typeof o.first.t === 'string') o.first = { ...o.first, t: o.first.t.slice(0, 120) };
+    if (o.reactions && o.reactions.most && o.reactions.most.t) o.reactions = { ...o.reactions, most: { ...o.reactions.most, t: o.reactions.most.t.slice(0, 100) } };
+    return o;
+  }
+  // Zaokrąglone ułamki i mapa dni jako 4 poziomy jasności (karta z kalendarzem pokazuje kropki w kilku odcieniach)
+  function slimStats(stats) {
+    const r = (v) => {
+      if (typeof v === 'number' && !Number.isInteger(v)) return Math.abs(v) >= 100 ? Math.round(v) : Number(v.toPrecision(3));
+      if (Array.isArray(v)) return v.map(r);
+      if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) if (x !== undefined) o[k] = r(x); return o; }
+      return v;
+    };
+    const o = r(phoneStats(stats));
+    if (o.heat && Array.isArray(o.heat.days)) {
+      const max = Math.max(1, ...o.heat.days);
+      const lv = o.heat.days.map((n) => (n ? Math.max(1, Math.round(3 * Math.sqrt(n / max))) : 0)).join('');
+      const { days, start, ...rest } = o.heat;
+      o.heat = { ...rest, max, lv };
+    }
+    return o;
+  }
+  function unslimStats(o) {
+    if (o.heat && typeof o.heat.lv === 'string') {
+      const { lv, max, ...rest } = o.heat;
+      const y = rest.year;
+      o.heat = { ...rest, start: `${y}-01-01`, days: [...lv].map((c) => (c === '0' ? 0 : Math.max(1, Math.round(max * ((+c / 3) ** 2))))) };
+    }
+    return o;
+  }
+  async function streamBytes(bytes, stream) {
+    const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+  }
+  // Bajty jako cyfry (7 bajtów = 17 cyfr): kod QR mieści cyfry dużo gęściej niż litery
+  const DIGITS_FOR = [0, 3, 5, 8, 10, 13, 15, 17];
+  function bytesToDigits(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 7) {
+      const chunk = bytes.subarray(i, i + 7);
+      let n = 0n;
+      for (const b of chunk) n = (n << 8n) | BigInt(b);
+      s += n.toString().padStart(DIGITS_FOR[chunk.length], '0');
+    }
+    return s;
+  }
+  function digitsToBytes(s) {
+    const out = [];
+    for (let i = 0; i < s.length; i += 17) {
+      const part = s.slice(i, i + 17);
+      const len = DIGITS_FOR.indexOf(part.length);
+      if (len < 1) throw new Error('bad length');
+      let n = BigInt(part);
+      const chunk = [];
+      for (let k = 0; k < len; k++) { chunk.unshift(Number(n & 255n)); n >>= 8n; }
+      out.push(...chunk);
+    }
+    return new Uint8Array(out);
+  }
+  // Format 2: nazwy pól zamienione na krótkie kody (kolejności tej listy nie zmieniać, tylko dopisywać na końcu).
+  // Pole spoza listy idzie jako "!nazwa", więc nowe statystyki nie psują starych kodów.
+  const KEY_DICT = ['activeDays', 'audio', 'avgWords', 'bestMonth', 'busiestDay', 'by', 'byHour', 'calls', 'change', 'chat', 'chats', 'count', 'cut', 'cutoff', 'date', 'dms', 'e', 'emoji', 'emojiTotal', 'enders', 'fastest', 'favWeekday', 'files', 'first', 'firstEver', 'from', 'gifs', 'given', 'group', 'groupN', 'groupSent', 'groups', 'heat', 'hourOf', 'id', 'k', 'kind', 'label', 'laughs', 'len', 'links', 'little', 'longest', 'longestGap', 'lv', 'max', 'media', 'median', 'mine', 'missed', 'monologue', 'months', 'monthsMode', 'most', 'ms', 'n', 'name', 'newN', 'newTop', 'night', 'nightChat', 'nightShare', 'offline', 'peakHour', 'people', 'peopleN', 'perDay', 'periodDays', 'personas', 'photos', 'phrases', 'prev', 'prevYear', 'questions', 'range', 'reactGiven', 'reactions', 'received', 'recv', 'resp', 'respFast', 'respMedian', 's', 'sec', 'selfShort', 'sent', 'sentPerDay', 'sessions', 'share', 'short', 'signature', 'songLinks', 'songs', 'startShare', 'starters', 'stickers', 'streak', 't', 'them', 'title', 'to', 'top', 'topEmoji', 'topGroups', 'topN', 'topPeople', 'topSec', 'topWith', 'topWords', 'total', 'traits', 'ts', 'unsent', 'value', 'videos', 'w', 'who', 'words', 'words_top', 'year', 'you', 'youFast', 'yoy', 'mixed', 'abbr'];
+  const KEY_CODE = new Map(KEY_DICT.map((k, i) => [k, i.toString(36)]));
+  const mapKeys = (v, fn) => (Array.isArray(v) ? v.map((x) => mapKeys(x, fn))
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [fn(k), mapKeys(x, fn)])) : v);
+  const shortKey = (k) => (KEY_CODE.has(k) ? KEY_CODE.get(k) : `!${k}`);
+  const longKey = (k) => (k[0] === '!' ? k.slice(1) : KEY_DICT[parseInt(k, 36)] || k);
+  async function packStats(stats) {
+    const json = new TextEncoder().encode(JSON.stringify(mapKeys(slimStats(stats), shortKey)));
+    return `2${bytesToDigits(await streamBytes(json, new CompressionStream('deflate-raw')))}`;
+  }
+  async function unpackStats(packed) {
+    if (!/^[12]\d+$/.test(packed)) throw new Error('bad code');
+    const json = await streamBytes(digitsToBytes(packed.slice(1)), new DecompressionStream('deflate-raw'));
+    const o = JSON.parse(new TextDecoder().decode(json));
+    return unslimStats(packed[0] === '2' ? mapKeys(o, longKey) : o);
+  }
+
+  function fillHand({ title, lead, url, cap, go }) {
+    $('#handTitle').textContent = title;
+    $('#handLead').textContent = lead;
+    let svg = '';
+    if (url) {
+      try { svg = window.WrappedQR.svg(url, { ecl: 'L', fg: '#14112a', label: 'Kod QR do otwarcia na telefonie' }); } catch (err) { svg = ''; }
+    }
+    handQr.innerHTML = svg;
+    const modules = +((/viewBox="0 0 (\d+)/.exec(svg) || [])[1] || 0);
+    handQr.classList.toggle('is-dense', modules > 60); // gęsty kod (z danymi) pokazujemy większy
+    $('#handQrBox').hidden = !svg;
+    $('#handCap').textContent = cap || '';
+    handGo.hidden = !go;
+    handGo.textContent = go || '';
+  }
+  function openHand() {
+    hand.hidden = false;
+    document.body.classList.add('has-hand');
+    hand.classList.remove('is-in');
+    void hand.offsetWidth;
+    hand.classList.add('is-in');
+    (handGo.hidden ? $('#handClose') : handGo).focus({ preventScroll: true });
+  }
+  function closeHand() {
+    if (hand.hidden) return;
+    hand.hidden = true;
+    document.body.classList.remove('has-hand');
+  }
+
+  async function showHandoff(stats) {
+    S.handStats = stats;
+    if (SUMMARY_READY) {
+      let url = null;
+      try { url = `${SITE}#s=${await packStats(stats)}`; } catch (err) { url = null; }
+      fillHand({
+        title: 'Twoje podsumowanie jest gotowe',
+        lead: 'Zeskanuj kod telefonem, żeby obejrzeć karty i od razu wrzucić je na relację. Statystyki są zapisane w samym kodzie i nie przechodzą przez żaden serwer.',
+        url,
+        cap: url ? 'Aparat w telefonie albo skaner kodów QR' : '',
+        go: 'Pokaż na komputerze',
+      });
+    } else {
+      fillHand({
+        title: 'Podsumowanie już niedługo',
+        lead: 'Statystyki się policzyły, ale karty dostają właśnie nowy wygląd, więc na razie ich nie pokazujemy. Twój plik został tylko na tym urządzeniu.',
+        url: `${SITE}#wkrotce`,
+        cap: 'Zeskanuj telefonem, żeby mieć stronę pod ręką',
+        go: '',
+      });
+    }
+    history.pushState({ v: 'qr' }, '', '#kod');
+    openHand();
+  }
+  // Wejście z kodu QR na telefonie
+  function phoneLanding() {
+    const h = location.hash;
+    if (h !== '#wkrotce' && !h.startsWith('#s=')) return;
+    // Dane znikają z paska adresu i historii od razu po odczytaniu
+    history.replaceState({ v: 'home' }, '', location.pathname + location.search);
+    const soon = (lead) => {
+      S.handStats = null;
+      fillHand({ title: 'Podsumowanie już niedługo', lead, url: null, go: 'Przejdź na stronę' });
+      openHand();
+    };
+    if (h === '#wkrotce' || !SUMMARY_READY) {
+      soon('Karty z podsumowaniem dostają właśnie nowy wygląd. Zajrzyj tu za kilka dni, a zobaczysz swój rok na Messengerze.');
+      return;
+    }
+    unpackStats(h.slice(3))
+      .then((stats) => playStories(stats))
+      .catch(() => soon('Nie udało się odczytać kodu. Zeskanuj go jeszcze raz albo obejrzyj karty na komputerze.'));
+  }
+  handGo.addEventListener('click', () => {
+    if (S.handStats) { closeHand(); playStories(S.handStats); } else closeHand();
+  });
+  $('#handClose').addEventListener('click', () => { if (S.handStats) history.back(); else closeHand(); });
+  hand.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#handClose').click(); });
 
   /* ---------------- Instrukcja: zakładki ---------------- */
   const howTabs = document.querySelector('.howto .tabs');
@@ -532,6 +732,9 @@
       }
     });
   });
+
+  phoneLanding();
+  window.addEventListener('hashchange', phoneLanding); // link z kodem otwarty w już otwartej karcie
 
   // Hak do testów automatycznych
   window.__mw = { handleFiles, get state() { return S; } };

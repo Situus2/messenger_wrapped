@@ -480,3 +480,53 @@ body.is-dragging .dropzone-overlay p { transform: none; }
   .spark { display: none; }
   .row { grid-template-columns: 1fr; }
 }
+
+/* Kod QR po policzeniu statystyk (app.js: showHandoff, SUMMARY_READY) */
+body.has-hand { overflow: hidden; }
+.hand {
+  position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center;
+  padding: 24px 16px; overflow-y: auto; background: var(--blue); color: var(--ink);
+}
+.hand[hidden] { display: none; }
+.hand__sheet {
+  position: relative; width: min(100%, 520px); display: grid; gap: 16px; justify-items: center;
+  padding: 64px 28px 28px; border-radius: var(--r); background: var(--white); text-align: center;
+  container-type: inline-size;
+  box-shadow: 0 30px 80px -30px rgba(6, 22, 80, 0.55);
+}
+.hand__title {
+  font-family: var(--font-display); font-weight: 900; font-stretch: 112%;
+  /* rośnie z kartą: „Podsumowanie” mieści się w linii nawet przy font-stretch 150% */
+  font-size: clamp(18px, 7.4cqi, 38px); line-height: 1.05; letter-spacing: -0.02em; text-wrap: balance;
+}
+.hand__lead { max-width: 42ch; color: var(--ink-2); font-size: 17px; line-height: 1.5; text-wrap: pretty; }
+.hand__qr { display: grid; gap: 10px; justify-items: center; margin: 4px 0 0; }
+.hand__qr[hidden] { display: none; }
+.hand__code {
+  width: min(300px, 70vw); aspect-ratio: 1; overflow: hidden; border-radius: 18px;
+  background: #fff; box-shadow: inset 0 0 0 2px var(--line);
+}
+.hand__code.is-dense { width: min(440px, 84vw); }
+.hand__code svg { display: block; width: 100%; height: 100%; }
+.hand__qr figcaption { color: var(--ink-2); font-size: 15px; }
+.hand__go { justify-self: stretch; min-height: 56px; font-size: 17px; }
+.hand__go[hidden] { display: none; }
+.hand__x {
+  position: absolute; top: 14px; right: 14px; width: 44px; height: 44px; border: 0; border-radius: 999px;
+  background: var(--lilac); color: var(--ink); font-size: 26px; line-height: 1; cursor: pointer;
+  transition: background-color 160ms, transform 120ms;
+}
+.hand__x:hover { background: #ddd6f2; }
+.hand__x:active { transform: scale(0.94); }
+.hand.is-in { animation: hand-bg 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+.hand.is-in .hand__sheet { animation: hand-in 300ms cubic-bezier(0.16, 1, 0.3, 1); }
+.hand.is-in .hand__code svg { animation: hand-code 420ms 120ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+@keyframes hand-bg { from { opacity: 0; } }
+@keyframes hand-in { from { opacity: 0; transform: translateY(18px) scale(0.98); } }
+@keyframes hand-code { from { opacity: 0; transform: scale(0.92); filter: blur(4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .hand.is-in .hand__sheet, .hand.is-in .hand__code svg { animation: hand-bg 160ms ease-out; }
+}
+@media (max-width: 560px) {
+  .hand__sheet { padding: 62px 18px 18px; gap: 14px; }
+}

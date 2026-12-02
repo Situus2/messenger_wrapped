@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a4fe0">
+  <meta name="theme-color" content="#121212">
   <title>Messenger Wrapped: podsumowanie roku z Twoich rozmów</title>
   <meta name="description" content="Podsumowanie roku na Messengerze w stylu Wrapped: ile wiadomości, z kim piszesz najwięcej, Twoje emoji, godzina i typ rozmówcy. Możesz też zrobić karty z jedną osobą. Plik analizowany jest w Twojej przeglądarce, działa nawet w trybie samolotowym.">
   <meta property="og:title" content="Messenger Wrapped">
@@ -11,9 +11,10 @@
   <meta property="og:type" content="website">
   <link rel="preload" href="assets/fonts/anybody-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/fonts.css?v=7">
-  <link rel="stylesheet" href="assets/css/stories.css?v=7">
-  <link rel="stylesheet" href="assets/css/app.css?v=7">
+  <link rel="stylesheet" href="assets/css/fonts.css?v=9">
+  <link rel="stylesheet" href="assets/css/stories.css?v=9">
+  <link rel="stylesheet" href="assets/css/app.css?v=9">
+  <link rel="stylesheet" href="assets/css/home-2026.css?v=9">
 </head>
 <body>
   <!-- ============ Strona główna ============ -->
@@ -92,6 +93,7 @@
           <div><dt>Plik czyta Twoja przeglądarka</dt><dd>Analiza działa na tym urządzeniu. Z archiwum czytane są tylko pliki z rozmowami, zdjęcia i filmy są pomijane.</dd></div>
           <div><dt>Działa w trybie samolotowym</dt><dd>Po wczytaniu strony możesz odciąć internet i wszystko dalej działa. To najprostszy dowód, że nic nie jest wysyłane.</dd></div>
           <div><dt>Nic nie zostaje</dt><dd>Ani plik, ani wyniki nie są zapisywane. Po zamknięciu karty przeglądarki nie ma po nich śladu.</dd></div>
+          <div><dt>Muzyka tylko na Twoje życzenie</dt><dd>Jeśli w rozmowach są linki do piosenek (Spotify, YouTube, Apple Music), na kartach pojawi się głośnik. Dopiero gdy go dotkniesz, strona pyta Spotify, YouTube i iTunes o tytuły i 30-sekundowe fragmenty tych piosenek. Wysyłane są tylko adresy piosenek, nic z Twoich wiadomości.</dd></div>
           <div><dt>Kod jest otwarty</dt><dd>Możesz sam sprawdzić, co robi strona: <a class="ulink" href="https://github.com/Situus2/messenger_wrapped" rel="noopener">github.com/Situus2/messenger_wrapped</a>.</dd></div>
         </dl>
       </div>
@@ -129,6 +131,7 @@
         <h2 class="h2">Pytania</h2>
         <div class="qa">
           <details><summary>Czy zrobię to na telefonie?</summary><div><p>Plik pobierzesz tylko na komputerze. Samo podsumowanie zrobisz na dowolnym urządzeniu, jeśli ZIP jest na nim zapisany (a nie tylko w chmurze).</p></div></details>
+          <details><summary>Skąd jest muzyka na kartach?</summary><div><p>Z linków do piosenek, które wysyłaliście sobie w rozmowach. Po dotknięciu głośnika strona szuka ich w Spotify, YouTube i iTunes i gra 30-sekundowe fragmenty, a karta „Wasze piosenki” pokazuje okładki i tytuły. Bez dotknięcia głośnika strona z nikim się nie łączy.</p></div></details>
           <details><summary>Jak wrzucić karty na Instagram?</summary><div><p>Na dowolnej karcie dotknij „Udostępnij”. Na telefonie wybierz Instagram, a potem Relacja. Na komputerze pobierzesz obrazek 1080 × 1920 albo od razu wszystkie karty w paczce ZIP.</p></div></details>
           <details><summary>Dlaczego nie widzę wszystkich rozmów?</summary><div><p>Czaty szyfrowane i starsze rozmowy są w osobnych eksportach. Wgraj oba pliki naraz, a rozmowy z tą samą osobą zostaną połączone.</p></div></details>
           <details><summary>Ile to trwa?</summary><div><p>Od kilku sekund do minuty, zależnie od rozmiaru eksportu. Multimedia z archiwum są pomijane, więc nawet kilkugigabajtowy ZIP czyta się szybko.</p></div></details>
@@ -179,14 +182,29 @@
     </div>
   </div>
 
+  <!-- ============ Po policzeniu: kod QR na telefon (i karty na komputerze, gdy SUMMARY_READY w app.js) ============ -->
+  <div class="hand" id="hand" hidden role="dialog" aria-modal="true" aria-labelledby="handTitle">
+    <div class="hand__sheet">
+      <button class="hand__x" type="button" id="handClose" aria-label="Zamknij">×</button>
+      <h2 class="hand__title" id="handTitle">Podsumowanie już niedługo</h2>
+      <p class="hand__lead" id="handLead"></p>
+      <figure class="hand__qr" id="handQrBox">
+        <div class="hand__code" id="handQr"></div>
+        <figcaption id="handCap"></figcaption>
+      </figure>
+      <button class="btn btn--main hand__go" type="button" id="handGo">Pokaż na komputerze</button>
+    </div>
+  </div>
+
   <div id="stage"></div>
   <div class="dropzone-overlay" aria-hidden="true"><p>Upuść plik</p></div>
   <input type="file" id="file" accept=".zip,.json,application/zip,application/json,application/x-zip-compressed" multiple hidden>
 
-  <script src="assets/js/stories.js?v=7"></script>
-  <script src="assets/js/exporter.js?v=7"></script>
-  <script src="assets/js/demo.js?v=7"></script>
-  <script src="assets/js/app.js?v=7"></script>
-  <script src="assets/js/count.js?v=7"></script>
+  <script src="assets/js/stories.js?v=9"></script>
+  <script src="assets/js/exporter.js?v=9"></script>
+  <script src="assets/js/demo.js?v=9"></script>
+  <script src="assets/js/qr.js?v=9"></script>
+  <script src="assets/js/app.js?v=9"></script>
+  <script src="assets/js/count.js?v=9"></script>
 </body>
 </html>
