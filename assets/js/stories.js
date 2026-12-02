@@ -277,160 +277,332 @@
 
   const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
   function makePlayer(onState) {
-    const a = new Audio();
-    a.preload = 'auto';
+    /* Dwa tory <audio> pozwalają płynnie wyciszyć poprzedni utwór, gdy wchodzi kolejny (equal-power crossfade). */
+    const mkDeck = () => {
+      const el = new Audio();
+      el.preload = 'auto';
+      return { el, vol: 0, raf: 0, fadingEnd: false };
+    };
+    const decks = [mkDeck(), mkDeck()];
+    let activeDeck = 0;
+    let pendingDeck = null;
+    const canVol = (() => {
+      try {
+        const el = decks[0].el;
+        const prev = el.volume;
+        el.volume = 0.5;
+        const ok = Math.abs(el.volume - 0.5) < 0.05;
+        el.volume = prev;
+        return ok;
+      } catch (err) { return false; }
+    })();
+
     let list = [];
     let order = [];
     let pos = -1;
-    let vol = 0;
-    let target = 0;
-    let raf = 0;
+    let pendingPos = -1;
     let wanted = false;
     let mode = '';
     let fails = 0;
-    const setVol = (v) => { try { a.volume = Math.max(0, Math.min(1, v)); } catch (err) { /* iOS: głośność tylko przyciskami */ } };
-    function ramp() {
-      cancelAnimationFrame(raf);
-      const step = () => {
-        vol += (target - vol) * 0.1;
-        if (Math.abs(target - vol) < 0.01) vol = target;
-        setVol(vol);
-        if (vol !== target) raf = requestAnimationFrame(step);
-        else if (!target && !wanted) a.pause();
+    let txId = 0;
+    let spStopTimer = 0;
+
+    const setVol = (d, v) => {
+      const clamped = Math.max(0, Math.min(1, v));
+      d.vol = clamped;
+      try { d.el.volume = clamped; } catch (err) { /* iOS: głośność tylko przyciskami */ }
+    };
+    function rampDeck(d, to, dur, curve, onDone) {
+      cancelAnimationFrame(d.raf);
+      d.raf = 0;
+      const from = d.vol;
+      if (!canVol || !dur || Math.abs(to - from) < 0.005) {
+        setVol(d, to);
+        if (onDone) onDone();
+        return;
+      }
+      const t0 = performance.now();
+      const step = (now) => {
+        const p = Math.min(1, Math.max(0, (now - t0) / dur));
+        const k = curve === 'in' ? Math.sin(p * Math.PI * 0.5)
+          : curve === 'out' ? 1 - Math.cos(p * Math.PI * 0.5)
+          : p * p * (3 - 2 * p);
+        setVol(d, from + (to - from) * k);
+        if (p < 1) d.raf = requestAnimationFrame(step);
+        else { d.raf = 0; if (onDone) onDone(); }
       };
-      raf = requestAnimationFrame(step);
+      d.raf = requestAnimationFrame(step);
+    }
+    function stopDeck(d) {
+      cancelAnimationFrame(d.raf);
+      d.raf = 0;
+      d.fadingEnd = false;
+      d.el.pause();
+      setVol(d, 0);
     }
 
     /* Spotify: oficjalny odtwarzacz (embed) w ukrytej ramce, sterowany tymi samymi wiadomościami co ich iFrame API.
-     * Gra dokładnie utwór z linku: 30 s bez logowania, cały, gdy ktoś jest zalogowany do Spotify w tej przeglądarce. */
+     * Gra dokładnie utwór z linku: 30 s bez logowania, cały, gdy ktoś jest zalogowany do Spotify w tej przeglądarce.
+     * Przy zmianie utworu nowy ładuje się w tle, a poprzedni gra aż nowy ruszy — bez ciszy między kartami. */
     let sf = null;
-    let sfReady = false;
-    let sfQ = [];
-    let sfOk = false;
-    let sfEnd = false;
-    let sfTimer = 0;
-    function sfSend(cmd) {
-      if (sf && sfReady) sf.contentWindow.postMessage({ command: cmd }, '*');
-      else sfQ.push(cmd);
+    let sfNext = null;
+    let msgBound = false;
+    function sfSend(inst, cmd) {
+      if (!inst) return;
+      if (inst.ready) { try { inst.el.contentWindow.postMessage({ command: cmd }, '*'); } catch (err) { /* nic */ } }
+      else inst.q.push(cmd);
+    }
+    function sfDestroy(inst) {
+      if (!inst) return;
+      clearTimeout(inst.timer);
+      try { inst.el.contentWindow.postMessage({ command: 'pause' }, '*'); } catch (err) { /* nic */ }
+      inst.el.remove();
+    }
+    function sfSpawn(s, i, tx) {
+      if (!msgBound) { window.addEventListener('message', onMsg); msgBound = true; }
+      const el = document.createElement('iframe');
+      el.setAttribute('allow', 'autoplay; encrypted-media');
+      el.setAttribute('aria-hidden', 'true');
+      el.setAttribute('tabindex', '-1');
+      el.title = 'Spotify';
+      el.style.cssText = 'position:fixed;left:-10000px;top:0;width:300px;height:152px;border:0;opacity:0;pointer-events:none';
+      document.body.appendChild(el);
+      const inst = { el, ready: false, q: ['play'], ok: false, end: false, timer: 0, track: s, idx: i, tx };
+      el.src = `https://open.spotify.com/embed/track/${s.sp}?utm_source=iframe-api`;
+      return inst;
     }
     function onMsg(e) {
-      if (!sf || e.source !== sf.contentWindow || !e.data) return;
+      if (!e.data) return;
+      const inst = sfNext && e.source === sfNext.el.contentWindow ? sfNext
+        : sf && e.source === sf.el.contentWindow ? sf : null;
+      if (!inst) return;
       const d = e.data;
       if (d.type === 'ready') {
-        sfReady = true;
-        sf.contentWindow.postMessage({ command: 'load_complete_ack' }, '*');
-        const q = sfQ;
-        sfQ = [];
-        q.forEach(sfSend);
+        inst.ready = true;
+        try { inst.el.contentWindow.postMessage({ command: 'load_complete_ack' }, '*'); } catch (err) { /* nic */ }
+        const q = inst.q;
+        inst.q = [];
+        q.forEach((cmd) => sfSend(inst, cmd));
       }
-      if (d.type === 'playback_update' && d.payload && mode === 'sp') {
+      if (d.type === 'playback_update' && d.payload) {
         const p = d.payload;
-        if (!sfOk && !p.isPaused && !p.isBuffering && p.position > 0) {
-          sfOk = true;
-          fails = 0;
-          clearTimeout(sfTimer);
-          if (wanted) onState('on', list[pos], pos);
+        if (inst === sfNext) {
+          if (!inst.ok && !p.isPaused && !p.isBuffering && p.position > 0) {
+            if (!wanted || inst.tx !== txId) { sfDestroy(sfNext); sfNext = null; return; }
+            inst.ok = true;
+            fails = 0;
+            clearTimeout(inst.timer);
+            const prevSf = sf;
+            const prevMode = mode;
+            const prevDeck = decks[activeDeck];
+            sf = sfNext;
+            sfNext = null;
+            mode = 'sp';
+            pos = inst.idx;
+            pendingPos = -1;
+            if (prevSf) sfDestroy(prevSf);
+            if (prevMode === 'au' && !prevDeck.el.paused) {
+              rampDeck(prevDeck, 0, 800, 'out', () => stopDeck(prevDeck));
+            }
+            onState('on', inst.track, inst.idx);
+          }
+          return;
         }
         // Koniec utworu: pozycja dobiegła końca albo odtwarzacz sam się zatrzymał na początku
-        if (wanted && sfOk && !sfEnd && p.duration > 0 && (p.position >= p.duration - 1200 || (p.isPaused && p.position === 0))) {
-          sfEnd = true;
-          setTimeout(() => { if (wanted && mode === 'sp') next(); }, 700);
+        if (inst === sf && mode === 'sp' && wanted && inst.ok && !inst.end && p.duration > 0 && (p.position >= p.duration - 1200 || (p.isPaused && p.position === 0))) {
+          inst.end = true;
+          const curSf = sf;
+          setTimeout(() => { if (wanted && mode === 'sp' && sf === curSf && !sfNext) next(); }, 700);
         }
       }
     }
-    function sfLoad(id) {
-      if (!sf) {
-        sf = document.createElement('iframe');
-        sf.setAttribute('allow', 'autoplay; encrypted-media');
-        sf.setAttribute('aria-hidden', 'true');
-        sf.setAttribute('tabindex', '-1');
-        sf.title = 'Spotify';
-        sf.style.cssText = 'position:fixed;left:-10000px;top:0;width:300px;height:152px;border:0;opacity:0;pointer-events:none';
-        document.body.appendChild(sf);
-        window.addEventListener('message', onMsg);
-      }
-      sfReady = false;
-      sfOk = false;
-      sfEnd = false;
-      sfQ = ['play'];
-      sf.src = `https://open.spotify.com/embed/track/${id}?utm_source=iframe-api`;
-    }
-    function sfStop() {
-      clearTimeout(sfTimer);
-      if (sf) { try { sf.contentWindow.postMessage({ command: 'pause' }, '*'); } catch (err) { /* nic */ } }
-    }
 
-    function playAudio(s, i) {
-      mode = 'au';
-      a.src = s.preview;
-      vol = 0;
-      setVol(0);
-      const p = a.play();
-      const ok = () => { fails = 0; target = 0.9; ramp(); onState('on', s, i); };
-      if (p && p.then) p.then(ok).catch(() => { wanted = false; onState('blocked', s, i); }); else ok();
+    function playAudio(s, i, tx) {
+      const outIdx = activeDeck;
+      const outDeck = decks[outIdx];
+      const wasAu = mode === 'au' && !outDeck.el.paused;
+      const inIdx = wasAu ? 1 - outIdx : outIdx;
+      const inDeck = decks[inIdx];
+      stopDeck(inDeck);
+      pendingDeck = inDeck;
+      inDeck.el.src = s.preview;
+      setVol(inDeck, 0);
+      let started = false;
+      const begin = () => {
+        if (started) return;
+        if (!wanted) { stopDeck(inDeck); return; }
+        if (tx !== txId) return;
+        started = true;
+        inDeck.el.removeEventListener('playing', begin);
+        fails = 0;
+        const prevSf = sf;
+        const prevMode = mode;
+        activeDeck = inIdx;
+        pendingDeck = null;
+        mode = 'au';
+        pos = i;
+        pendingPos = -1;
+        inDeck.fadingEnd = false;
+        if (wasAu) {
+          if (canVol) {
+            rampDeck(inDeck, 0.9, 1100, 'in');
+            rampDeck(outDeck, 0, 1100, 'out', () => stopDeck(outDeck));
+          } else {
+            setVol(inDeck, 0.9);
+            stopDeck(outDeck);
+          }
+        } else {
+          rampDeck(inDeck, 0.9, prevMode === 'sp' ? 900 : 700, 'in');
+          if (prevSf) {
+            sf = null;
+            clearTimeout(spStopTimer);
+            spStopTimer = setTimeout(() => sfDestroy(prevSf), canVol ? 350 : 0);
+          }
+        }
+        onState('on', s, i);
+      };
+      inDeck.el.addEventListener('playing', begin, { once: true });
+      const p = inDeck.el.play();
+      const ok = () => {
+        if (!wanted) { stopDeck(inDeck); return; }
+        if (tx !== txId) return;
+        if (inDeck.el.readyState >= 3) begin();
+      };
+      if (p && p.then) {
+        p.then(ok).catch(() => {
+          inDeck.el.removeEventListener('playing', begin);
+          if (tx !== txId) return;
+          pendingDeck = null;
+          pendingPos = -1;
+          wanted = false;
+          onState('blocked', s, i);
+        });
+      } else ok();
     }
     function failed() {
       // Nic nie zagrało: przechodzimy dalej, a gdy żaden utwór nie ruszył, prosimy o dotknięcie głośnika
+      const badIdx = pendingPos >= 0 ? pendingPos : pos;
+      pendingPos = -1;
+      pendingDeck = null;
       fails++;
-      if (fails >= order.length) { wanted = false; onState('blocked', list[pos], pos); return; }
-      next();
+      if (fails >= order.length) { wanted = false; onState('blocked', list[badIdx], badIdx); return; }
+      const from = order.indexOf(badIdx);
+      playAt(order[(from + 1) % order.length], true);
     }
-    function playAt(i) {
+    function playAt(i, force) {
       const s = list[i];
       if (!s || !(s.sp || s.preview)) return;
-      pos = i;
+      if (!force && wanted) {
+        if (pendingPos === i) return;
+        if (pendingPos < 0 && pos === i) return;
+      }
+      const tx = ++txId;
+      clearTimeout(spStopTimer);
+      if (sfNext) { sfDestroy(sfNext); sfNext = null; }
+      if (pendingDeck && pendingDeck !== decks[activeDeck]) stopDeck(pendingDeck);
+      pendingDeck = null;
+      pendingPos = i;
       wanted = true;
       if (s.sp) {
-        mode = 'sp';
-        a.pause();
-        sfLoad(s.sp);
-        clearTimeout(sfTimer);
-        sfTimer = setTimeout(() => {
-          if (sfOk || !wanted || list[pos] !== s) return;
-          sfSend('pause');
-          if (s.preview) playAudio(s, i); else failed(); // np. iPhone nie pozwolił ramce zagrać
+        sfNext = sfSpawn(s, i, tx);
+        sfNext.timer = setTimeout(() => {
+          if (!sfNext || sfNext.ok || !wanted || sfNext.tx !== tx) return;
+          sfDestroy(sfNext);
+          sfNext = null;
+          if (s.preview) playAudio(s, i, tx); else failed(); // np. iPhone nie pozwolił ramce zagrać
         }, 6000);
         return;
       }
-      sfStop();
-      playAudio(s, i);
+      playAudio(s, i, tx);
     }
     function next() {
       if (!order.length) return;
-      playAt(order[(order.indexOf(pos) + 1) % order.length]);
+      const curIdx = pendingPos >= 0 ? pendingPos : pos;
+      const from = order.indexOf(curIdx);
+      playAt(order[(from + 1) % order.length], true);
     }
-    a.addEventListener('ended', () => { if (wanted && mode === 'au') next(); });
-    a.addEventListener('error', () => { if (wanted && mode === 'au' && a.src !== SILENT) failed(); });
-    a.addEventListener('timeupdate', () => { if (wanted && mode === 'au' && a.duration && a.duration - a.currentTime < 1.5 && target > 0) { target = 0; ramp(); } });
+    decks.forEach((d) => {
+      d.el.addEventListener('ended', () => {
+        if (d === decks[activeDeck] && wanted && mode === 'au' && pendingPos < 0) next();
+      });
+      d.el.addEventListener('error', () => {
+        if (!wanted || !d.el.getAttribute('src') || d.el.src === SILENT) return;
+        if (d === pendingDeck || (d === decks[activeDeck] && mode === 'au' && pendingPos < 0)) failed();
+      });
+      d.el.addEventListener('timeupdate', () => {
+        if (d !== decks[activeDeck] || !wanted || mode !== 'au' || d.fadingEnd || pendingPos >= 0) return;
+        if (d.el.duration > 3 && d.el.duration - d.el.currentTime < 1.8) {
+          d.fadingEnd = true;
+          if (order.length > 1) next();
+          else rampDeck(d, 0, 1500, 'out');
+        }
+      });
+    });
     return {
-      unlock() { try { a.src = SILENT; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* nic */ } },
-      setList(l) { list = l || []; order = list.map((s, i) => (s && (s.sp || s.preview) ? i : -1)).filter((i) => i >= 0); },
+      unlock() {
+        decks.forEach((d) => {
+          try { d.el.src = SILENT; const p = d.el.play(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* nic */ }
+        });
+      },
+      setList(l) {
+        list = l || [];
+        const seen = new Set();
+        order = [];
+        list.forEach((s, i) => {
+          if (!s || !(s.sp || s.preview)) return;
+          const key = (s.sp || `${s.title || ''}|${s.artist || ''}`).toLowerCase().trim();
+          if (key && seen.has(key)) return;
+          if (key) seen.add(key);
+          order.push(i);
+        });
+      },
       has: () => order.length > 0,
       play(i) { fails = 0; playAt(i == null ? order[0] : i); },
       pause() {
         wanted = false;
-        if (mode === 'sp') sfSend('pause');
-        else { target = 0; ramp(); }
+        txId++;
+        pendingPos = -1;
+        clearTimeout(spStopTimer);
+        if (sfNext) { sfDestroy(sfNext); sfNext = null; }
+        if (pendingDeck && pendingDeck !== decks[activeDeck]) stopDeck(pendingDeck);
+        pendingDeck = null;
+        if (mode === 'sp') {
+          sfSend(sf, 'pause');
+          decks.forEach(stopDeck);
+        } else {
+          const curDeck = decks[activeDeck];
+          stopDeck(decks[1 - activeDeck]);
+          rampDeck(curDeck, 0, 320, 'out', () => { if (!wanted) curDeck.el.pause(); });
+        }
       },
       resume() {
         if (pos < 0) { playAt(order[0]); return; }
         wanted = true;
-        if (mode === 'sp') { sfSend('resume'); onState('on', list[pos], pos); return; }
-        const p = a.play();
-        const ok = () => { target = 0.9; ramp(); onState('on', list[pos], pos); };
+        txId++;
+        if (mode === 'sp' && sf) { sfSend(sf, 'resume'); onState('on', list[pos], pos); return; }
+        const curDeck = decks[activeDeck];
+        const p = curDeck.el.play();
+        const ok = () => { rampDeck(curDeck, 0.9, 500, 'in'); onState('on', list[pos], pos); };
         if (p && p.then) p.then(ok).catch(() => { wanted = false; onState('blocked', list[pos], pos); }); else ok();
       },
       stop() {
         wanted = false;
-        cancelAnimationFrame(raf);
-        a.pause();
-        a.removeAttribute('src');
-        try { a.load(); } catch (err) { /* nic */ }
-        sfStop();
-        if (sf) { window.removeEventListener('message', onMsg); sf.remove(); sf = null; }
+        txId++;
+        pendingPos = -1;
+        pendingDeck = null;
+        clearTimeout(spStopTimer);
+        decks.forEach((d) => {
+          stopDeck(d);
+          d.el.removeAttribute('src');
+          try { d.el.load(); } catch (err) { /* nic */ }
+        });
+        if (sfNext) { sfDestroy(sfNext); sfNext = null; }
+        if (sf) { sfDestroy(sf); sf = null; }
+        if (msgBound) { window.removeEventListener('message', onMsg); msgBound = false; }
       },
       get current() { return pos >= 0 ? list[pos] : null; },
       get index() { return pos; },
+      get order() { return order; },
     };
   }
 
@@ -561,7 +733,7 @@
       const hint = splitHint(x.t);
       const title = r ? r.title : hint[0] || SRC_LABEL[x.k.slice(0, 2)];
       const sub = (r && r.artist) || hint[1] || (x.s ? `od: ${x.s}` : SRC_LABEL[x.k.slice(0, 2)] || 'z Twoich wiadomości');
-      return `<button class="song${r && r.preview ? '' : ' is-mute'}" data-song="${o.i}" data-a="rise" style="--d:${450 + j * 130}ms">
+      return `<button class="song${r && (r.sp || r.preview) ? '' : ' is-mute'}" data-song="${o.i}" data-a="rise" style="--d:${450 + j * 130}ms">
           <span class="song__n">${j + 1}</span>
           <span class="song__cover">${r && r.cover ? `<img src="${esc(r.cover)}" alt="" referrerpolicy="no-referrer">` : ICON.note}</span>
           <span class="song__t"><b>${esc(title)}</b><small>${esc(sub)}</small></span>
@@ -583,23 +755,127 @@
   }
 
   /* ---------------- Podsumowanie: plakaty jak „Your Year in Music” ---------------- */
-  const TRAIT_ICON = { night: '🌙', morning: '☕', fast: '⚡', essay: '📜', burst: '💬', emoji: '😂', starter: '👋', laugh: '😂', photo: '📸', voice: '🎙️', react: '❤️', curious: '❓', regular: '💙' };
   const pcell = (h, body) => `<div class="pc"><h4>${h}</h4>${body}</div>`;
   const pbig = (v, small) => `<p class="pc__big" style="--len:${LW(String(v).replace(/<[^>]*>/g, '').replace(/&[a-z#0-9]+;/gi, 'x'))}">${v}</p>${small ? `<p class="pc__small">${small}</p>` : ''}`;
   const plist = (arr) => `<ol class="pc__list">${arr.map((x, i) => `<li><span>${i + 1}</span><b>${x}</b></li>`).join('')}</ol>`;
-  const initial = (s) => esc([...String(s || '?').trim()][0] || '?').toUpperCase();
+  const POSTER_LOGO = '<svg class="poster__logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2.5C7.4 2.5 2 7.4 2 13.6c0 3.4 1.6 6.5 4.2 8.5v3.9l3.8-2.1c1.3.4 2.6.6 4 .6 6.6 0 12-4.9 12-11S20.6 2.5 14 2.5z" fill="currentColor"/><circle cx="9.6" cy="13.8" r="1.7" fill="#161616"/><circle cx="14" cy="13.8" r="1.7" fill="#161616"/><circle cx="18.4" cy="13.8" r="1.7" fill="#161616"/></svg>';
+
+  function posterYearArt(S) {
+    const yr = S.year === 'all' ? 'ALL' : String(S.year);
+    const series = (S.months && S.months.length ? S.months : Array.from({ length: 12 }, () => ({ n: 1 }))).slice(-12);
+    const max = Math.max(1, ...series.map((x) => x.n || 0));
+    const bars = series.map((x, i) => {
+      const h = Math.max(14, Math.round(((x.n || 0) / max) * 100));
+      const best = i === S.bestMonth || (S.months && S.months.length > 12 && i === series.length - 1);
+      return `<i class="${best ? 'is-peak' : ''}" style="--h:${h}%"></i>`;
+    }).join('');
+    return `<div class="poster__art art--year">
+      <div class="pcover">
+        <div class="pcover__yr" style="--chars:${yr.length}">${esc(yr)}</div>
+        <div class="pcover__bars" aria-hidden="true">${bars}</div>
+        <div class="pcover__meta">${fmt(S.total)} ${plural(S.total, 'wiadomość', 'wiadomości', 'wiadomości')}</div>
+      </div>
+    </div>`;
+  }
+
+  function posterClockSvg(S) {
+    const byH = S.byHour && S.byHour.length === 24 ? S.byHour : Array(24).fill(1);
+    const max = Math.max(1, ...byH);
+    const lines = byH.map((n, h) => {
+      const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
+      const r0 = 26;
+      const r1 = r0 + Math.max(4, (n / max) * 19);
+      const x1 = (50 + Math.cos(a) * r0).toFixed(1);
+      const y1 = (50 + Math.sin(a) * r0).toFixed(1);
+      const x2 = (50 + Math.cos(a) * r1).toFixed(1);
+      const y2 = (50 + Math.sin(a) * r1).toFixed(1);
+      const cls = h === S.peakHour ? 'is-peak' : h < 5 ? 'is-night' : '';
+      return `<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+    }).join('');
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">${lines}</svg><span class="tile-clock__h">${S.peakHour}:00</span>`;
+  }
+
+  function posterHeatSvg(S) {
+    const days = S.heat && Array.isArray(S.heat.days) && S.heat.days.length ? S.heat.days : Array(100).fill(1);
+    const cols = 10;
+    const rows = 10;
+    const total = cols * rows;
+    const vals = [];
+    for (let i = 0; i < total; i++) {
+      const a = Math.floor((i * days.length) / total);
+      const b = Math.max(a + 1, Math.floor(((i + 1) * days.length) / total));
+      let sum = 0;
+      for (let k = a; k < b; k++) sum += days[k] || 0;
+      vals.push(sum / (b - a));
+    }
+    const max = Math.max(1, ...vals);
+    const dots = vals.map((v, i) => {
+      const cx = 11 + (i % cols) * 8.6;
+      const cy = 11 + Math.floor(i / cols) * 8.6;
+      const lv = v > 0 ? Math.sqrt(v / max) : 0;
+      const r = lv > 0 ? (1.8 + lv * 1.9).toFixed(1) : '1.2';
+      const fill = lv > 0.78 ? '#cdf06e' : lv > 0.42 ? '#a0a0f8' : lv > 0 ? '#5c58b8' : 'rgba(160,160,248,0.2)';
+      return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${fill}"/>`;
+    }).join('');
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">${dots}</svg>`;
+  }
+
+  function posterCollageArt(S, data) {
+    const topBubble = (S.phrases && S.phrases[0] && S.phrases[0].t)
+      || (data && data.lead)
+      || (S.words_top && S.words_top[0] && S.words_top[0].w)
+      || `${fmt(S.total)}`;
+    const botBubble = S.streak && S.streak.len >= 3
+      ? `${fmt(S.streak.len)} ${plural(S.streak.len, 'dzień', 'dni', 'dni')} serii`
+      : S.busiestDay ? `${fmt(S.busiestDay.n)} w 1 dzień` : `${S.peakHour}:00`;
+    return `<div class="poster__art art--collage">
+      <div class="ctile c0 tile-clock">${posterClockSvg(S)}</div>
+      <div class="ctile c1 tile-heat">${posterHeatSvg(S)}</div>
+      <div class="ctile c2 tile-chat">
+        <span class="mc mc--in">${esc(topBubble)}</span>
+        <span class="mc mc--out">${esc(botBubble)}</span>
+        <span class="mc__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+    </div>`;
+  }
+
+  function posterDiscArt(S, data) {
+    const byH = S.byHour && S.byHour.length === 24 ? S.byHour : Array(24).fill(1);
+    const max = Math.max(1, ...byH);
+    const rays = [];
+    for (let k = 0; k < 48; k++) {
+      const h0 = Math.floor(k / 2);
+      const h1 = (h0 + 1) % 24;
+      const v = k % 2 === 0 ? byH[h0] : (byH[h0] + byH[h1]) * 0.5;
+      const a = (k / 48) * Math.PI * 2 - Math.PI / 2;
+      const r0 = 37;
+      const r1 = r0 + Math.max(2.2, (v / max) * 10);
+      const cls = h0 === S.peakHour ? 'is-peak' : (v / max) > 0.65 ? 'is-hi' : '';
+      rays.push(`<line class="${cls}" x1="${(50 + Math.cos(a) * r0).toFixed(1)}" y1="${(50 + Math.sin(a) * r0).toFixed(1)}" x2="${(50 + Math.cos(a) * r1).toFixed(1)}" y2="${(50 + Math.sin(a) * r1).toFixed(1)}"/>`);
+    }
+    const label = (data && data.name) || 'Stały Bywalec';
+    const sub = (data && data.sub) || `${S.peakHour}:00`;
+    return `<div class="poster__art art--disc">
+      <div class="pdisc">
+        <svg viewBox="0 0 100 100" aria-hidden="true">${rays.join('')}</svg>
+        <div class="pdisc__in">
+          <span class="pdisc__name" style="--len:${LW(label)}">${esc(label)}</span>
+          <span class="pdisc__sub">${esc(sub)}</span>
+        </div>
+      </div>
+    </div>`;
+  }
+
   function posterArt(S, kind, data) {
-    const cover = S._music && S._music.find((r) => r && r.cover);
-    if (kind === 'emoji' && cover) return `<div class="poster__art art--cover"><img src="${esc(cover.cover)}" alt="" referrerpolicy="no-referrer"></div>`;
-    if (kind === 'emoji') return `<div class="poster__art art--emoji"><span>${esc(data || '💬')}</span></div>`;
-    if (kind === 'collage') return `<div class="poster__art art--collage">${data.slice(0, 3).map((n, i) => `<span class="c${i}">${initial(n)}</span>`).join('')}</div>`;
-    return `<div class="poster__art art--circle"><span>${esc(data || '💬')}</span></div>`;
+    if (kind === 'year') return posterYearArt(S);
+    if (kind === 'collage') return posterCollageArt(S, data);
+    return posterDiscArt(S, data);
   }
   function poster(S, p, i, domain) {
     return `<article class="poster" data-pal="${p.pal}" data-i="${i}">
         ${posterArt(S, p.art, p.artData)}
         <div class="poster__body">${p.rows.map((r) => `<div class="poster__row${r.length === 1 ? ' is-wide' : ''}">${r.join('')}</div>`).join('')}</div>
-        <div class="poster__foot"><span class="poster__logo" aria-hidden="true"></span><span>${esc(String(domain).toUpperCase())}</span></div>
+        <div class="poster__foot">${POSTER_LOGO}<span>${esc(String(domain).toUpperCase())}</span></div>
       </article>`;
   }
   function summaryDeck(S, P, opts) {
@@ -636,19 +912,19 @@
     const pers = S.personas.slice(0, c.group ? 3 : 2);
     return [
       { pal: 'coral', title: allY ? (c.group ? 'Ta grupa od początku' : 'Wasz Messenger od początku') : (c.group ? `Rok ${S.year} tej grupy` : `Wasz ${S.year} na Messengerze`),
-        art: 'emoji', artData: S.emoji[0] && S.emoji[0].e,
+        art: 'year',
         rows: [
           [pcell(c.group ? 'Najwięcej piszą' : 'Kto pisze więcej', plist(ppl)), em.length ? pcell('Top emoji', plist(em)) : pcell('Słowa', pbig(fmt(S.words)))],
           [pcell('Wiadomości', pbig(fmt(S.total))), pcell(`Najlepszy ${S.monthsMode === 'years' ? 'rok' : 'miesiąc'}`, pbig(esc(bestLabel(S))))],
         ] },
       { pal: 'night', title: c.group ? 'Najlepsze momenty grupy' : 'Wasze najlepsze momenty',
-        art: 'collage', artData: S.people.slice(0, 3).map((p) => p.short),
+        art: 'collage', artData: { lead: S.people[0] && S.people[0].short },
         rows: [
           [pcell('Pierwsza wiadomość', pbig(dayLabel(S.first.ts, allY), `godz. ${timeLabel(S.first.ts)}`)), pcell(c.group ? 'Godzina grupy' : 'Wasza godzina', pbig(`${S.peakHour}:00`, WD_IN[S.favWeekday]))],
           [pcell('Rekordowy dzień', pbig(dayLabel(S.busiestDay.date, allY), msgsTxt(S.busiestDay.n))), pcell('Najdłuższa seria', pbig(daysTxt(S.streak.len), 'z rzędu'))],
         ] },
       { pal: 'lilac', title: c.group ? 'Styl tej grupy' : 'Wasz styl',
-        art: 'circle', artData: TRAIT_ICON[pers[0] && pers[0].id] || (S.emoji[1] && S.emoji[1].e),
+        art: 'disc', artData: { name: pers[0] ? pers[0].name : c.names, sub: fast ? durShort(fast.respMedian) : `${S.peakHour}:00` },
         rows: [
           [pers.length ? pcell('Typy rozmówców', plist(pers.map((p) => `${esc(p.name)} <small>${esc(shortOf(p.who))}</small>`))) : pcell('Słowa', pbig(fmt(S.words))),
             fast ? pcell('Najszybciej odpisuje', pbig(esc(fast.short), durShort(fast.respMedian))) : pcell('Emoji', pbig(fmt(S.emojiTotal)))],
@@ -663,19 +939,19 @@
     const tr = S.traits && S.traits[0];
     return [
       { pal: 'coral', title: c.all ? 'Twój Messenger od początku' : `Twój ${S.year} na Messengerze`,
-        art: 'emoji', artData: S.emoji[0] && S.emoji[0].e,
+        art: 'year',
         rows: [
           [ppl.length >= 2 ? pcell('Top osoby', plist(ppl)) : pcell('Rozmowy', pbig(fmt(S.chats.n))), em.length ? pcell('Top emoji', plist(em)) : pcell('Słowa', pbig(fmt(S.words)))],
           [pcell('Wiadomości', pbig(fmt(S.total))), pcell(`Najlepszy ${S.monthsMode === 'years' ? 'rok' : 'miesiąc'}`, pbig(esc(bestLabel(S))))],
         ] },
       { pal: 'night', title: 'Twoje najlepsze momenty',
-        art: 'collage', artData: S.topPeople.length ? S.topPeople.slice(0, 3).map((p) => p.short) : [S.selfShort || 'Ty'],
+        art: 'collage', artData: { lead: p1 ? p1.short : S.selfShort },
         rows: [
           [p1 ? pcell('Osoba roku', pbig(esc(p1.short), msgsTxt(p1.n))) : pcell('Od Ciebie', pbig(fmt(S.sent))), pcell('Twoja godzina', pbig(`${S.peakHour}:00`, WD_IN[S.favWeekday]))],
           [pcell('Rekordowy dzień', pbig(dayLabel(S.busiestDay.date, c.all), msgsTxt(S.busiestDay.n))), pcell('Najdłuższa seria', pbig(daysTxt(S.streak.len), 'z rzędu'))],
         ] },
       { pal: 'lilac', title: 'Twój styl pisania',
-        art: 'circle', artData: TRAIT_ICON[tr && tr.id] || '💬',
+        art: 'disc', artData: { name: tr ? tr.name : 'Stały Bywalec', sub: S.resp && S.resp.you != null ? durShort(S.resp.you) : `${S.peakHour}:00` },
         rows: [
           [pcell('Typ rozmówcy', pbig(esc(tr ? tr.name : 'Stały Bywalec'))), S.resp && S.resp.you != null ? pcell('Odpisujesz w', pbig(durShort(S.resp.you))) : pcell('Emoji', pbig(fmt(S.emojiTotal)))],
           ...styleRows(S, S.reactions.given, S.laughs),
@@ -835,7 +1111,7 @@
     const rows = ppl.map((p, i) => `
       <div class="duel__row" data-a="rise" style="--d:${500 + i * 200}ms">
         <div class="duel__head"><span class="duel__name">${esc(p.short)}</span></div>
-        <div><div class="tb ${i ? 'tb--soft' : ''}" data-tb data-wait="${1300 + i * 500}" style="--d:${500 + i * 200}ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${durShort(p.respMedian)}</span></div></div>
+        <div class="duel__speed"><div class="tb ${i ? 'tb--soft' : ''}" data-tb data-wait="${1300 + i * 500}" style="--d:${500 + i * 200}ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${durShort(p.respMedian)}</span></div></div>
       </div>`).join('');
     const f = ppl[0];
     const fastPart = f.respFast != null && f.respFast >= 0.1 ? ` W ${pct(f.respFast)}% przypadków w mniej niż minutę.` : '';
@@ -964,7 +1240,7 @@
       <div class="lead">${words('Reakcje')}</div>
       ${counter(R.total, { d: 400, suffix: '' })}
       <div class="unit" data-a="rise" style="--d:800ms">${plural(R.total, 'reakcja', 'reakcje', 'reakcji')} na wiadomości</div>
-      <div class="rest" data-a="rise" style="--d:1500ms;justify-content:flex-start;column-gap:clamp(12px,4cqw,22px);margin-top:6px">${R.top.map((e) => `<span><span class="e2" style="font-size:clamp(28px,8.6cqw,38px)">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>
+      <div class="reacts" data-a="rise" style="--d:1500ms;--rc:${R.top.length === 3 ? 3 : R.top.length === 1 ? 1 : 2}">${R.top.map((e) => `<span><span class="e2">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>
       ${S.people.length > 1 ? `<p class="txt" data-a="rise" style="--d:2200ms">Najczęściej reaguje <b>${esc(giver.short)}</b> (${fmt(giver.reactGiven)}).</p>` : ''}
       ${R.most && c.group ? `<div class="thread" data-a="rise" style="--d:2800ms"><div class="who">${esc((S.people.find((p) => p.name === R.most.s) || { short: R.most.s }).short)} · ${fmt(R.most.n)} ${plural(R.most.n, 'reakcja', 'reakcje', 'reakcji')}</div><div class="bubble">${esc(R.most.t)}</div></div>` : ''}
     `;
@@ -1184,13 +1460,13 @@
     const rows = fast ? fast.map((p, i) => `
       <div class="duel__row" data-a="rise" style="--d:${1900 + i * 200}ms">
         <div class="duel__head"><span class="duel__name">${esc(p.short)}</span></div>
-        <div><div class="tb ${i ? 'tb--soft' : ''}" data-tb data-wait="${900 + i * 400}" style="--d:${1900 + i * 200}ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${durShort(p.median)}</span></div></div>
+        <div class="duel__speed"><div class="tb ${i ? 'tb--soft' : ''}" data-tb data-wait="${900 + i * 400}" style="--d:${1900 + i * 200}ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${durShort(p.median)}</span></div></div>
       </div>`).join('') : '';
     return `
       <div class="lead">${words('Jak szybko odpisujesz?')}</div>
       <div class="hero hero--sm" data-a="stretch" style="--d:500ms;--chars:${t.length}">${esc(t)}</div>
       <p class="txt" data-a="rise" style="--d:1100ms">Tyle zwykle mija, zanim odpiszesz.${R.youFast != null && R.youFast >= 0.1 ? ` W ${pct(R.youFast)}% przypadków w mniej niż minutę.` : ''}</p>
-      ${fast ? `<p class="txt" data-a="rise" style="--d:1700ms">Najszybciej odpisują Ci:</p><div class="duel" style="gap:12px">${rows}</div>` : R.them != null ? `<p class="txt" data-a="rise" style="--d:1700ms">Tobie odpisują zwykle w <b>${durShort(R.them)}</b>.</p>` : ''}
+      ${fast ? `<p class="txt" data-a="rise" style="--d:1700ms">Najszybciej odpisują Ci:</p><div class="duel">${rows}</div>` : R.them != null ? `<p class="txt" data-a="rise" style="--d:1700ms">Tobie odpisują zwykle w <b>${durShort(R.them)}</b>.</p>` : ''}
       <p class="note" data-a="rise" style="--d:${fast ? 3400 : 2300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone, a osoby, które odpisywały rzadziej niż w 5 różnych dniach, są pomijane.</p>
     `;
   }, 8500);
@@ -1273,7 +1549,7 @@
       <div class="lead">${words(mine ? 'Twoje reakcje' : 'Reakcje')}</div>
       ${counter(n, { d: 400 })}
       <div class="unit" data-a="rise" style="--d:800ms">${plural(n, 'reakcja', 'reakcje', 'reakcji')} ${mine ? 'od Ciebie' : 'na Twoje wiadomości'}</div>
-      ${mine && R.top.length ? `<div class="rest" data-a="rise" style="--d:1500ms;justify-content:flex-start;column-gap:clamp(12px,4cqw,22px);margin-top:6px">${R.top.map((e) => `<span><span class="e2" style="font-size:clamp(28px,8.6cqw,38px)">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>` : ''}
+      ${mine && R.top.length ? `<div class="reacts" data-a="rise" style="--d:1500ms;--rc:${R.top.length === 3 ? 3 : R.top.length === 1 ? 1 : 2}">${R.top.map((e) => `<span><span class="e2">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>` : ''}
       ${mine && R.recv ? `<p class="txt" data-a="rise" style="--d:2200ms">Na Twoje wiadomości: <b>${fmt(R.recv)}</b> ${plural(R.recv, 'reakcja', 'reakcje', 'reakcji')}.</p>` : ''}
     `;
   });
@@ -1408,7 +1684,36 @@
 
     /* ---------- Muzyka (dopiero po dotknięciu głośnika) ---------- */
     const markEl = st.querySelector('.st__mark');
-    const music = { state: 'off', player: null, hidden: false };
+    const music = { state: 'off', player: null, hidden: false, slot: -1, swapTimer: 0, shownIdx: -1 };
+    const MIN_CARDS_PER_SONG = 4;
+    function songSlot(cardIdx) {
+      const ord = music.player ? music.player.order : [];
+      if (ord.length <= 1 || cards.length < 6) return 0;
+      const maxSlots = Math.max(2, Math.floor(cards.length / MIN_CARDS_PER_SONG));
+      const slots = Math.min(ord.length, maxSlots);
+      return Math.min(slots - 1, Math.floor((Math.max(0, cardIdx) * slots) / cards.length));
+    }
+    function trackForSlot(slot) {
+      const ord = music.player ? music.player.order : [];
+      return ord.length ? ord[slot % ord.length] : -1;
+    }
+    function syncMusicToCard(cardIdx) {
+      clearTimeout(music.swapTimer);
+      if (!songs || !music.player || music.state !== 'on') return;
+      if (music.player.order.length <= 1) return;
+      const slot = songSlot(cardIdx);
+      if (slot === music.slot) return;
+      music.slot = slot;
+      const idx = trackForSlot(slot);
+      if (idx < 0 || idx === music.player.index) return;
+      music.swapTimer = setTimeout(() => {
+        if (destroyed || music.state !== 'on') return;
+        const curSlot = songSlot(cur);
+        music.slot = curSlot;
+        const curIdx = trackForSlot(curSlot);
+        if (curIdx >= 0 && curIdx !== music.player.index) music.player.play(curIdx);
+      }, 260);
+    }
     function markHtml() {
       const p = music.player && music.player.current;
       if (music.state === 'loading') return `<span class="eq is-wait" aria-hidden="true"><i></i><i></i><i></i></span><span>Szukam piosenek…</span>`;
@@ -1420,14 +1725,21 @@
     }
     function paintMusic() {
       if (!songs) return;
-      markEl.innerHTML = markHtml();
       const on = music.state === 'on';
+      const idx = on || music.state === 'paused' ? music.player.index : -1;
+      const swapped = idx >= 0 && music.shownIdx >= 0 && idx !== music.shownIdx;
+      music.shownIdx = idx;
+      markEl.innerHTML = markHtml();
+      if (swapped) {
+        markEl.classList.remove('is-swap');
+        void markEl.offsetWidth;
+        markEl.classList.add('is-swap');
+      }
       st.classList.toggle('is-sound', on);
       st.classList.toggle('is-music-off', music.state === 'off');
       const btn = st.querySelector('.st__btn--sound');
       btn.setAttribute('aria-pressed', String(on));
       btn.setAttribute('aria-label', on ? 'Wycisz muzykę' : 'Włącz muzykę');
-      const idx = on || music.state === 'paused' ? music.player.index : -1;
       st.querySelectorAll('.song').forEach((r) => r.classList.toggle('is-playing', +r.dataset.song === idx));
     }
     function onPlayer(state) {
@@ -1442,18 +1754,28 @@
         if (b.id !== 'songs') return;
         b.html = b.fn(S, c, opts) || b.html;
         cards[k].querySelector('.card__body').innerHTML = b.html;
+        if (k === cur) fitCard(cards[k]);
       });
     }
     async function enableMusic(playIdx) {
       if (!music.player) music.player = makePlayer(onPlayer);
       if (music.state === 'loading') return;
+      clearTimeout(music.swapTimer);
       if (music.state === 'on' && playIdx == null) { music.player.pause(); music.state = 'paused'; paintMusic(); return; }
+      const isPlayable = (idx) => idx != null && S._music[idx] && (S._music[idx].sp || S._music[idx].preview);
       if (S._music) {
         music.player.setList(S._music);
         if (!music.player.has()) { music.state = 'none'; paintMusic(); toast('Nie znalazłem fragmentów tych piosenek'); return; }
-        if (playIdx != null) music.player.play(playIdx);
-        else if (music.state === 'paused') music.player.resume();
-        else music.player.play();
+        const curSlot = songSlot(cur);
+        if (playIdx != null) {
+          music.slot = curSlot;
+          if (isPlayable(playIdx)) music.player.play(playIdx);
+        } else if (music.state === 'paused' && curSlot === music.slot) {
+          music.player.resume();
+        } else {
+          music.slot = curSlot;
+          music.player.play(trackForSlot(curSlot));
+        }
         return;
       }
       music.player.unlock(); // w tym samym dotknięciu, inaczej telefon nie pozwoli zagrać
@@ -1467,7 +1789,8 @@
       refreshSongs();
       music.player.setList(S._music);
       if (!music.player.has()) { music.state = 'none'; paintMusic(); toast('Nie znalazłem fragmentów tych piosenek'); return; }
-      music.player.play(playIdx != null && S._music[playIdx] && S._music[playIdx].preview ? playIdx : undefined);
+      music.slot = songSlot(cur);
+      music.player.play(isPlayable(playIdx) ? playIdx : trackForSlot(music.slot));
     }
 
     /* ---------- Plakaty podsumowania: przewijanie w bok ---------- */
@@ -1539,13 +1862,55 @@
           if (after) {
             tb.style.display = 'none';
             after.style.display = '';
+            fitCard(el);
             return;
           }
           const text = tb.querySelector('.tb__text');
-          tb.style.width = Math.ceil(Math.max(text.getBoundingClientRect().width, text.scrollWidth) + 40) + 'px';
+          const cs = getComputedStyle(tb);
+          const pad = (parseFloat(cs.paddingLeft) || 20) + (parseFloat(cs.paddingRight) || 20);
+          const body = el.querySelector('.card__body');
+          const maxW = tb.closest('.duel__speed') && body ? Math.floor(body.clientWidth * 0.56) : (tb.parentElement ? tb.parentElement.clientWidth : 0);
+          const want = Math.ceil(Math.max(text.getBoundingClientRect().width, text.scrollWidth) + pad + 2);
+          tb.style.width = `${maxW > 0 ? Math.min(want, maxW) : want}px`;
           tb.classList.add('is-done');
         }, wait));
       });
+    }
+    /* Gwarancja, że żadna liczba ani treść karty nigdy nie wyjdzie poza ekran */
+    function fitCard(el) {
+      if (!el) return;
+      const body = el.querySelector('.card__body');
+      if (!body) return;
+      body.style.transform = '';
+      body.style.marginTop = '';
+      body.style.marginBottom = '';
+      el.querySelectorAll('.hero').forEach((h) => {
+        h.style.fontSize = '';
+        const prev = h.textContent;
+        if (h.dataset.count != null) {
+          h.textContent = (h.dataset.prefix || '') + fmt(parseFloat(h.dataset.count), parseInt(h.dataset.dec || '0', 10)) + (h.dataset.suffix || '');
+        }
+        const avail = h.parentElement ? h.parentElement.clientWidth : body.clientWidth;
+        if (avail > 0 && h.scrollWidth > avail) {
+          const fs = parseFloat(getComputedStyle(h).fontSize);
+          if (fs > 12) h.style.fontSize = `${Math.max(12, Math.floor(fs * (avail / h.scrollWidth) * 0.96 * 10) / 10)}px`;
+        }
+        h.textContent = prev;
+      });
+      const cs = getComputedStyle(el);
+      const availH = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const availW = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (availH <= 0 || availW <= 0) return;
+      const checkW = el.dataset.id !== 'summary';
+      const sh = body.scrollHeight;
+      const sw = checkW ? body.scrollWidth : availW;
+      if (sh > availH + 1 || (checkW && sw > availW + 1)) {
+        const s = Math.max(0.55, Math.min(availH / sh, checkW ? availW / sw : 1) * 0.98);
+        body.style.transform = `scale(${s.toFixed(4)})`;
+        const extra = Math.max(0, (availH - sh * s) / 2);
+        body.style.marginTop = `${extra.toFixed(1)}px`;
+        body.style.marginBottom = `${-(sh * (1 - s)).toFixed(1)}px`;
+      }
     }
     /* Karta wjeżdża od dołu (dalej) albo od góry (wstecz), poprzednia ucieka w przeciwną stronę */
     function show(i, dirHint) {
@@ -1577,6 +1942,7 @@
       el.style.transform = '';
       el.classList.add('is-live');
       el.setAttribute('aria-hidden', 'false');
+      fitCard(el);
       runCounters(el);
       runTyping(el);
       st.classList.toggle('is-last', i === cards.length - 1);
@@ -1592,6 +1958,7 @@
         setReady(true);
       }
       setPaused();
+      syncMusicToCard(i);
     }
     function setReady(on) { st.classList.toggle('is-ready', on); }
     function next() { if (cur < cards.length - 1) { userPaused = false; show(cur + 1, 1); } }
@@ -1790,16 +2157,21 @@
       if (document.hidden && music.state === 'on') { music.hidden = true; music.player.pause(); }
       else if (!document.hidden && music.hidden) { music.hidden = false; music.player.resume(); }
     };
+    const onResize = () => { if (!destroyed && cur >= 0) fitCard(cards[cur]); };
     document.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('resize', onResize);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(onResize);
 
     function destroy() {
       destroyed = true;
+      clearTimeout(music.swapTimer);
       if (music.player) music.player.stop();
       clearRun();
       if (shotUrl) URL.revokeObjectURL(shotUrl);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('resize', onResize);
       root.innerHTML = '';
     }
 

@@ -11,10 +11,10 @@
   <meta property="og:type" content="website">
   <link rel="preload" href="assets/fonts/anybody-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/fonts.css?v=12">
-  <link rel="stylesheet" href="assets/css/stories.css?v=12">
-  <link rel="stylesheet" href="assets/css/app.css?v=12">
-  <link rel="stylesheet" href="assets/css/home-2026.css?v=12">
+  <link rel="stylesheet" href="assets/css/fonts.css?v=13">
+  <link rel="stylesheet" href="assets/css/stories.css?v=13">
+  <link rel="stylesheet" href="assets/css/app.css?v=13">
+  <link rel="stylesheet" href="assets/css/home-2026.css?v=13">
 </head>
 <body>
   <!-- ============ Strona główna ============ -->
@@ -102,23 +102,12 @@
     <section class="howto" id="pobierz">
       <div class="wrap">
         <h2 class="h2">Jak pobrać plik z Messengera</h2>
-        <p class="sec__lead">Pobieranie działa tylko na komputerze. Czaty szyfrowane i starsze rozmowy to dwa osobne eksporty. Możesz wgrać oba naraz, powtórzone wiadomości policzymy raz.</p>
-        <div class="tabs" role="tablist" aria-label="Rodzaj eksportu">
-          <button class="tab" role="tab" id="tab-e2ee" aria-controls="pane-e2ee" aria-selected="true">Czaty szyfrowane</button>
-          <button class="tab" role="tab" id="tab-dyi" aria-controls="pane-dyi" aria-selected="false" tabindex="-1">Starsze rozmowy</button>
-          <span class="tabs__line" aria-hidden="true"></span>
-        </div>
+        <p class="sec__lead">Pobieranie działa tylko na komputerze.</p>
         <div class="panes">
-          <ol class="pane" id="pane-e2ee" role="tabpanel" aria-labelledby="tab-e2ee">
+          <ol class="pane" id="pane-e2ee">
             <li>Wejdź na <a class="ulink" href="https://www.facebook.com/secure_storage/dyi" target="_blank" rel="noopener">facebook.com/secure_storage/dyi</a>. Otworzy się od razu pobieranie danych z bezpiecznej pamięci.</li>
             <li>Zakres dat ustaw na <b>Cały czas</b> (All time) i <b>odznacz multimedia</b>. Bez zdjęć i filmów plik jest mały i pobiera się szybko.</li>
             <li>Podaj PIN do kopii wiadomości (albo kod jednorazowy) i kliknij <b>Pobierz</b>. Dostaniesz plik ZIP.</li>
-          </ol>
-          <ol class="pane" id="pane-dyi" role="tabpanel" aria-labelledby="tab-dyi" hidden>
-            <li>Na Facebooku otwórz <b>Ustawienia i prywatność</b>, potem <b>Centrum kont</b>.</li>
-            <li>Wejdź w <b>Twoje informacje i uprawnienia</b> → <b>Pobierz swoje informacje</b>.</li>
-            <li>Zaznacz tylko <b>Wiadomości</b>, wybierz format <b>JSON</b> (nie HTML), a zakres dat ustaw na <b>Cały czas</b> (All time).</li>
-            <li>Gdy plik będzie gotowy (zwykle po kilku godzinach), pobierz ZIP z tej samej strony.</li>
           </ol>
         </div>
       </div>
@@ -131,7 +120,6 @@
           <details><summary>Czy zrobię to na telefonie?</summary><div><p>Plik pobierzesz tylko na komputerze. Samo podsumowanie zrobisz na dowolnym urządzeniu, jeśli ZIP jest na nim zapisany (a nie tylko w chmurze).</p></div></details>
           <details><summary>Skąd jest muzyka na kartach?</summary><div><p>Z linków do piosenek, które wysyłaliście sobie w rozmowach. Po dotknięciu głośnika strona szuka ich w Spotify, YouTube i iTunes i gra 30-sekundowe fragmenty, a karta „Wasze piosenki” pokazuje okładki i tytuły. Bez dotknięcia głośnika strona z nikim się nie łączy.</p></div></details>
           <details><summary>Jak wrzucić karty na Instagram?</summary><div><p>Na dowolnej karcie dotknij „Udostępnij”. Na telefonie wybierz Instagram, a potem Relacja. Na komputerze pobierzesz obrazek 1080 × 1920 albo od razu wszystkie karty w paczce ZIP.</p></div></details>
-          <details><summary>Dlaczego nie widzę wszystkich rozmów?</summary><div><p>Czaty szyfrowane i starsze rozmowy są w osobnych eksportach. Wgraj oba pliki naraz, a rozmowy z tą samą osobą zostaną połączone.</p></div></details>
           <details><summary>Ile to trwa?</summary><div><p>Od kilku sekund do minuty, zależnie od rozmiaru eksportu. Multimedia z archiwum są pomijane, więc nawet kilkugigabajtowy ZIP czyta się szybko.</p></div></details>
           <details><summary>Czy mogę zrobić podsumowanie z jedną osobą?</summary><div><p>Tak. Najpierw zobaczysz podsumowanie wszystkich rozmów, a pod nim listę osób i grup. Wybierz jedną, a karty pokażą, kto pisze więcej, kto szybciej odpisuje, wasze emoji i słowa roku.</p></div></details>
           <details><summary>Skąd wiadomo, które wiadomości są moje?</summary><div><p>Właścicielem eksportu jest osoba, która występuje w prawie wszystkich rozmowach. Jeśli w pliku jest tylko jedna rozmowa, strona zapyta, która osoba to Ty.</p></div></details>
@@ -198,11 +186,11 @@
   <div class="dropzone-overlay" aria-hidden="true"><p>Upuść plik</p></div>
   <input type="file" id="file" accept=".zip,.json,application/zip,application/json,application/x-zip-compressed" multiple hidden>
 
-  <script src="assets/js/stories.js?v=12"></script>
-  <script src="assets/js/exporter.js?v=12"></script>
-  <script src="assets/js/demo.js?v=12"></script>
-  <script src="assets/js/qr.js?v=12"></script>
-  <script src="assets/js/app.js?v=12"></script>
-  <script src="assets/js/count.js?v=12"></script>
+  <script src="assets/js/stories.js?v=13"></script>
+  <script src="assets/js/exporter.js?v=13"></script>
+  <script src="assets/js/demo.js?v=13"></script>
+  <script src="assets/js/qr.js?v=13"></script>
+  <script src="assets/js/app.js?v=13"></script>
+  <script src="assets/js/count.js?v=13"></script>
 </body>
 </html>

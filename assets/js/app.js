@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const VERSION = 12;
+  const VERSION = 13;
   /*
    * Co się dzieje po policzeniu statystyk:
    *   false: na czas zmiany wyglądu kart statystyk nie pokazujemy. Pojawia się kod QR,
@@ -636,7 +636,16 @@
     document.body.classList.remove('has-hand');
   }
 
+  const isPhone = () => (
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 900)
+    || /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent || '')
+  );
+
   async function showHandoff(stats) {
+    if (SUMMARY_READY && isPhone()) {
+      playStories(stats);
+      return;
+    }
     S.handStats = stats;
     if (SUMMARY_READY) {
       let url = null;
@@ -687,30 +696,32 @@
 
   /* ---------------- Instrukcja: zakładki ---------------- */
   const howTabs = document.querySelector('.howto .tabs');
-  function selectHowTab(tab) {
-    howTabs.querySelectorAll('.tab').forEach((t) => {
-      const on = t === tab;
-      const pane = document.getElementById(t.getAttribute('aria-controls'));
-      pane.hidden = !on;
-      if (on) { pane.classList.remove('is-in'); void pane.offsetWidth; pane.classList.add('is-in'); }
+  if (howTabs) {
+    function selectHowTab(tab) {
+      howTabs.querySelectorAll('.tab').forEach((t) => {
+        const on = t === tab;
+        const pane = document.getElementById(t.getAttribute('aria-controls'));
+        pane.hidden = !on;
+        if (on) { pane.classList.remove('is-in'); void pane.offsetWidth; pane.classList.add('is-in'); }
+      });
+      syncTabs(howTabs, (t) => t === tab);
+    }
+    howTabs.addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) selectHowTab(t); });
+    howTabs.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const tabs = [...howTabs.querySelectorAll('.tab')];
+      const i = tabs.indexOf(document.activeElement);
+      const t = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      t.focus();
+      selectHowTab(t);
     });
-    syncTabs(howTabs, (t) => t === tab);
+    requestAnimationFrame(() => syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true'));
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true'));
   }
-  howTabs.addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) selectHowTab(t); });
-  howTabs.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    const tabs = [...howTabs.querySelectorAll('.tab')];
-    const i = tabs.indexOf(document.activeElement);
-    const t = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-    t.focus();
-    selectHowTab(t);
-  });
-  requestAnimationFrame(() => syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true'));
   window.addEventListener('resize', () => {
-    syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true');
+    if (howTabs) syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true');
     if (!pick.hidden) syncTabs(yearsEl, (t) => t.dataset.year === String(S.year));
   });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => syncTabs(howTabs, (t) => t.getAttribute('aria-selected') === 'true'));
 
   /* ---------------- Pytania: płynne rozwijanie ---------------- */
   document.querySelectorAll('.qa details').forEach((d) => {
