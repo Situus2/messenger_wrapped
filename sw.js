@@ -4,21 +4,21 @@
  * Najpierw sieć (zawsze najnowsza wersja), w razie braku sieci kopia.
  * Nie dotyka zapytań "__ping" (sprawdzanie trybu samolotowego).
  */
-const CACHE = 'mw-v11';
+const CACHE = 'mw-v12';
 const CORE = [
   './',
   'index.html',
-  'assets/css/fonts.css?v=11',
-  'assets/css/stories.css?v=11',
-  'assets/css/app.css?v=11',
-  'assets/css/home-2026.css?v=11',
-  'assets/js/stories.js?v=11',
-  'assets/js/exporter.js?v=11',
-  'assets/js/demo.js?v=11',
-  'assets/js/app.js?v=11',
-  'assets/js/engine.js?v=11',
-  'assets/js/count.js?v=11',
-  'assets/js/qr.js?v=11',
+  'assets/css/fonts.css?v=12',
+  'assets/css/stories.css?v=12',
+  'assets/css/app.css?v=12',
+  'assets/css/home-2026.css?v=12',
+  'assets/js/stories.js?v=12',
+  'assets/js/exporter.js?v=12',
+  'assets/js/demo.js?v=12',
+  'assets/js/app.js?v=12',
+  'assets/js/engine.js?v=12',
+  'assets/js/count.js?v=12',
+  'assets/js/qr.js?v=12',
   'assets/fonts/anybody-latin.woff2',
   'assets/fonts/anybody-latin-ext.woff2',
   'assets/fonts/figtree-latin.woff2',

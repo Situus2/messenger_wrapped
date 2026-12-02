@@ -617,6 +617,10 @@ const HOUR = 3600e3;
 const DAY = 86400e3;
 const SESSION_GAP = 6 * HOUR;   // przerwa, po której liczymy "nową rozmowę"
 const REPLY_WINDOW = 6 * HOUR;  // dłuższe przerwy nie są "odpowiedzią"
+// Czas odpowiedzi liczymy tylko dla kogoś, kto odpisywał naprawdę: dość razy i w kilku różnych dniach,
+// a nie raz czy dwa w jednej rozmowie
+const MIN_REPLIES = 15;
+const MIN_REPLY_DAYS = 5;
 
 function bump(map, key, n = 1) { map.set(key, (map.get(key) || 0) + n); }
 function top(map, n) { return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); }
@@ -717,7 +721,7 @@ function computeStats(all, opts) {
     name, short: shorts[i], self: name === opts.selfName,
     count: counts.get(name), share: 0, words: 0, chars: 0, textMsgs: 0,
     emojis: 0, emojiMap: new Map(), photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, mixed: 0, links: 0,
-    night: 0, morning: 0, starters: 0, enders: 0, resp: [], laughs: 0, questions: 0, unsent: 0,
+    night: 0, morning: 0, starters: 0, enders: 0, resp: [], respDays: new Set(), laughs: 0, questions: 0, unsent: 0,
     reactGiven: 0, reactRecv: 0, bursts: [], wordMap: new Map(), little: {}, callsStarted: 0,
   }));
   const total = msgs.length;
@@ -767,7 +771,7 @@ function computeStats(all, opts) {
       const gap = m.ts - prev.ts;
       if (gap > longestGap.ms) longestGap = { ms: gap, from: prev.ts, to: m.ts };
       if (m.s !== prev.s) {
-        if (gap <= REPLY_WINDOW) p.resp.push(gap / 1000);
+        if (gap <= REPLY_WINDOW) { p.resp.push(gap / 1000); p.respDays.add(m._di); }
         P[idx.get(prev.s)].bursts.push(burstLen);
         burstLen = 1;
       } else {
@@ -901,8 +905,9 @@ function computeStats(all, opts) {
   // Odpowiedzi
   for (const p of P) {
     p.respN = p.resp.length;
-    p.respMedian = p.resp.length >= 8 ? median(p.resp) : null;
-    p.respFast = p.resp.length >= 8 ? p.resp.filter((s) => s < 60).length / p.resp.length : null;
+    const enough = p.resp.length >= MIN_REPLIES && p.respDays.size >= MIN_REPLY_DAYS;
+    p.respMedian = enough ? median(p.resp) : null;
+    p.respFast = enough ? p.resp.filter((s) => s < 60).length / p.resp.length : null;
     const real = p.bursts.filter((b) => b > 0);
     p.avgBurst = real.length ? real.reduce((a, b) => a + b, 0) / real.length : 1;
     p.avgWords = p.textMsgs ? p.words / p.textMsgs : 0;
@@ -1181,7 +1186,7 @@ function addThread(A, t, all, year, self) {
   const ci = A.chats.length;
   const others = [...t.participants].filter((p) => p !== self);
   const title = !group && others.length === 1 && !GENERIC_NAMES.test(fold(others[0])) ? others[0] : displayTitle(t);
-  const chat = { title, group, people: t.participants.size, firstEver: t.first, cut: t.cut, n: 0, sent: 0, resp: [], callSec: 0, calls: 0, nightN: 0 };
+  const chat = { title, group, people: t.participants.size, firstEver: t.first, cut: t.cut, n: 0, sent: 0, resp: [], respDays: new Set(), callSec: 0, calls: 0, nightN: 0 };
   A.chats.push(chat);
   const perDay = new Map();
   let prev = null;
@@ -1224,7 +1229,7 @@ function addThread(A, t, all, year, self) {
       const gap = m.ts - prev.ts;
       if (m.s !== prev.s && gap <= REPLY_WINDOW) {
         if (mine) A.youResp.push(gap / 1000);
-        else if (prev.s === self) { A.themResp.push(gap / 1000); if (!group) chat.resp.push(gap / 1000); }
+        else if (prev.s === self) { A.themResp.push(gap / 1000); if (!group) { chat.resp.push(gap / 1000); chat.respDays.add(dayIndex(d)); } }
       }
     }
     if (!group && (!prev || m.ts - prev.ts > SESSION_GAP)) { A.dmSessions++; if (mine) A.dmStarts++; }
@@ -1340,7 +1345,7 @@ function finishOverall(A, opts) {
   const youResp = A.youResp.length >= 8 ? median(A.youResp) : null;
   const themResp = A.themResp.length >= 8 ? median(A.themResp) : null;
   const youFast = A.youResp.length >= 8 ? A.youResp.filter((s) => s < 60).length / A.youResp.length : null;
-  const fastest = dms.filter((c) => c.resp.length >= 8)
+  const fastest = dms.filter((c) => c.resp.length >= MIN_REPLIES && c.respDays.size >= MIN_REPLY_DAYS)
     .map((c) => ({ name: c.title, short: c.short, median: median(c.resp) }))
     .sort((a, b) => a.median - b.median).slice(0, 3);
 

@@ -843,7 +843,7 @@
       <div class="lead">${words(c.group ? 'Kto odpisuje najszybciej?' : 'Kto odpisuje szybciej?')}</div>
       <div class="duel">${rows}</div>
       <p class="txt" data-a="rise" style="--d:${2400 + ppl.length * 300}ms"><b>${esc(f.short)}</b> zwykle odpisuje w ${durShort(f.respMedian)}.${fastPart}</p>
-      <p class="note" data-a="rise" style="--d:${2700 + ppl.length * 300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone.</p>
+      <p class="note" data-a="rise" style="--d:${2700 + ppl.length * 300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone, a osoby, które odpisywały rzadziej niż w 5 różnych dniach, są pomijane.</p>
     `;
   }, 8500);
 
@@ -1191,7 +1191,7 @@
       <div class="hero hero--sm" data-a="stretch" style="--d:500ms;--chars:${t.length}">${esc(t)}</div>
       <p class="txt" data-a="rise" style="--d:1100ms">Tyle zwykle mija, zanim odpiszesz.${R.youFast != null && R.youFast >= 0.1 ? ` W ${pct(R.youFast)}% przypadków w mniej niż minutę.` : ''}</p>
       ${fast ? `<p class="txt" data-a="rise" style="--d:1700ms">Najszybciej odpisują Ci:</p><div class="duel" style="gap:12px">${rows}</div>` : R.them != null ? `<p class="txt" data-a="rise" style="--d:1700ms">Tobie odpisują zwykle w <b>${durShort(R.them)}</b>.</p>` : ''}
-      <p class="note" data-a="rise" style="--d:${fast ? 3400 : 2300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone.</p>
+      <p class="note" data-a="rise" style="--d:${fast ? 3400 : 2300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone, a osoby, które odpisywały rzadziej niż w 5 różnych dniach, są pomijane.</p>
     `;
   }, 8500);
 
