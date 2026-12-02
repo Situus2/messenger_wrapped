@@ -169,21 +169,36 @@
         const j = await getJSON(`https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&entity=song&country=PL`);
         const r = (j.results || []).find((x) => x.previewUrl);
         if (r) out = fromItunes(r);
-      } else if (src === 'sp') {
+      } else if (src === 'sp' || src === 'sl') {
+        // Link do konkretnego utworu: gra dokładnie on (oficjalny odtwarzacz Spotify), iTunes tylko jako zapas
+        let spId = src === 'sp' ? id : null;
         let title = null;
         let artist = null;
         let cover = null;
         if (song.t) { const p = song.t.split(/\s[·•–—-]\s/); title = p[0]; artist = p[1] || null; }
         try {
-          const o = await getJSON(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${id}`)}`);
+          const link = src === 'sp' ? `https://open.spotify.com/track/${id}` : `https://spotify.link/${id}`;
+          const o = await getJSON(`https://open.spotify.com/oembed?url=${encodeURIComponent(link)}`);
           if (o.title) title = o.title;
           cover = o.thumbnail_url || null;
+          const m = /\/embed\/track\/([A-Za-z0-9]{22})/.exec(`${o.iframe_url || ''} ${o.html || ''}`);
+          if (m) spId = m[1];
+          else if (src === 'sl') return null; // skrócony link do albumu albo playlisty
         } catch (err) { /* bez tytułu ze Spotify zostaje podgląd linku */ }
-        if (!title) return null;
-        const j = await getJSON(search(artist ? `${title} ${artist}` : title));
-        const b = pick(j.results, title, artist);
-        out = b && b.s >= 2 ? Object.assign(fromItunes(b.r), { title }) : { title, artist: artist || 'Spotify', cover, preview: null };
-        if (!out.cover) out.cover = cover;
+        if (!title || !spId) return null;
+        let fb = null;
+        try {
+          const j = await getJSON(search(artist ? `${title} ${artist}` : title));
+          const b = pick(j.results, title, artist);
+          if (b && b.s >= 2) fb = b.r;
+        } catch (err) { /* bez zapasu z iTunes */ }
+        out = {
+          title,
+          artist: artist || (fb ? fb.artistName : 'Spotify'),
+          cover: cover || (fb ? art(fb.artworkUrl100) : null),
+          preview: fb ? fb.previewUrl : null,
+          sp: spId,
+        };
       } else if (src === 'yt') {
         const o = await getJSON(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`);
         let title = String(o.title || '');
@@ -198,7 +213,7 @@
         const b = pick(j.results, title, artist);
         if (b && b.s >= 5) out = fromItunes(b.r); // tylko gdy zgadza się i tytuł, i wykonawca: to na pewno piosenka
       }
-      if (out && out.cover && /mzstatic\.com/.test(out.cover)) {
+      if (out && out.cover && /^https:\/\//.test(out.cover)) {
         try { out.cover = await toDataUrl(out.cover); } catch (err) { /* zostaje adres */ }
       }
       return out;
@@ -235,6 +250,8 @@
     let target = 0;
     let raf = 0;
     let wanted = false;
+    let mode = '';
+    let fails = 0;
     const setVol = (v) => { try { a.volume = Math.max(0, Math.min(1, v)); } catch (err) { /* iOS: głośność tylko przyciskami */ } };
     function ramp() {
       cancelAnimationFrame(raf);
@@ -247,39 +264,135 @@
       };
       raf = requestAnimationFrame(step);
     }
-    function playAt(i) {
-      const s = list[i];
-      if (!s || !s.preview) return;
-      pos = i;
-      wanted = true;
+
+    /* Spotify: oficjalny odtwarzacz (embed) w ukrytej ramce, sterowany tymi samymi wiadomościami co ich iFrame API.
+     * Gra dokładnie utwór z linku: 30 s bez logowania, cały, gdy ktoś jest zalogowany do Spotify w tej przeglądarce. */
+    let sf = null;
+    let sfReady = false;
+    let sfQ = [];
+    let sfOk = false;
+    let sfEnd = false;
+    let sfTimer = 0;
+    function sfSend(cmd) {
+      if (sf && sfReady) sf.contentWindow.postMessage({ command: cmd }, '*');
+      else sfQ.push(cmd);
+    }
+    function onMsg(e) {
+      if (!sf || e.source !== sf.contentWindow || !e.data) return;
+      const d = e.data;
+      if (d.type === 'ready') {
+        sfReady = true;
+        sf.contentWindow.postMessage({ command: 'load_complete_ack' }, '*');
+        const q = sfQ;
+        sfQ = [];
+        q.forEach(sfSend);
+      }
+      if (d.type === 'playback_update' && d.payload && mode === 'sp') {
+        const p = d.payload;
+        if (!sfOk && !p.isPaused && !p.isBuffering && p.position > 0) {
+          sfOk = true;
+          fails = 0;
+          clearTimeout(sfTimer);
+          if (wanted) onState('on', list[pos], pos);
+        }
+        // Koniec utworu: pozycja dobiegła końca albo odtwarzacz sam się zatrzymał na początku
+        if (wanted && sfOk && !sfEnd && p.duration > 0 && (p.position >= p.duration - 1200 || (p.isPaused && p.position === 0))) {
+          sfEnd = true;
+          setTimeout(() => { if (wanted && mode === 'sp') next(); }, 700);
+        }
+      }
+    }
+    function sfLoad(id) {
+      if (!sf) {
+        sf = document.createElement('iframe');
+        sf.setAttribute('allow', 'autoplay; encrypted-media');
+        sf.setAttribute('aria-hidden', 'true');
+        sf.setAttribute('tabindex', '-1');
+        sf.title = 'Spotify';
+        sf.style.cssText = 'position:fixed;left:-10000px;top:0;width:300px;height:152px;border:0;opacity:0;pointer-events:none';
+        document.body.appendChild(sf);
+        window.addEventListener('message', onMsg);
+      }
+      sfReady = false;
+      sfOk = false;
+      sfEnd = false;
+      sfQ = ['play'];
+      sf.src = `https://open.spotify.com/embed/track/${id}?utm_source=iframe-api`;
+    }
+    function sfStop() {
+      clearTimeout(sfTimer);
+      if (sf) { try { sf.contentWindow.postMessage({ command: 'pause' }, '*'); } catch (err) { /* nic */ } }
+    }
+
+    function playAudio(s, i) {
+      mode = 'au';
       a.src = s.preview;
       vol = 0;
       setVol(0);
       const p = a.play();
-      const ok = () => { target = 0.9; ramp(); onState('on', s, i); };
+      const ok = () => { fails = 0; target = 0.9; ramp(); onState('on', s, i); };
       if (p && p.then) p.then(ok).catch(() => { wanted = false; onState('blocked', s, i); }); else ok();
+    }
+    function failed() {
+      // Nic nie zagrało: przechodzimy dalej, a gdy żaden utwór nie ruszył, prosimy o dotknięcie głośnika
+      fails++;
+      if (fails >= order.length) { wanted = false; onState('blocked', list[pos], pos); return; }
+      next();
+    }
+    function playAt(i) {
+      const s = list[i];
+      if (!s || !(s.sp || s.preview)) return;
+      pos = i;
+      wanted = true;
+      if (s.sp) {
+        mode = 'sp';
+        a.pause();
+        sfLoad(s.sp);
+        clearTimeout(sfTimer);
+        sfTimer = setTimeout(() => {
+          if (sfOk || !wanted || list[pos] !== s) return;
+          sfSend('pause');
+          if (s.preview) playAudio(s, i); else failed(); // np. iPhone nie pozwolił ramce zagrać
+        }, 6000);
+        return;
+      }
+      sfStop();
+      playAudio(s, i);
     }
     function next() {
       if (!order.length) return;
       playAt(order[(order.indexOf(pos) + 1) % order.length]);
     }
-    a.addEventListener('ended', () => { if (wanted) next(); });
-    a.addEventListener('error', () => { if (wanted && a.src !== SILENT) next(); });
-    a.addEventListener('timeupdate', () => { if (wanted && a.duration && a.duration - a.currentTime < 1.5 && target > 0) { target = 0; ramp(); } });
+    a.addEventListener('ended', () => { if (wanted && mode === 'au') next(); });
+    a.addEventListener('error', () => { if (wanted && mode === 'au' && a.src !== SILENT) failed(); });
+    a.addEventListener('timeupdate', () => { if (wanted && mode === 'au' && a.duration && a.duration - a.currentTime < 1.5 && target > 0) { target = 0; ramp(); } });
     return {
       unlock() { try { a.src = SILENT; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* nic */ } },
-      setList(l) { list = l || []; order = list.map((s, i) => (s && s.preview ? i : -1)).filter((i) => i >= 0); },
+      setList(l) { list = l || []; order = list.map((s, i) => (s && (s.sp || s.preview) ? i : -1)).filter((i) => i >= 0); },
       has: () => order.length > 0,
-      play(i) { playAt(i == null ? order[0] : i); },
-      pause() { wanted = false; target = 0; ramp(); },
+      play(i) { fails = 0; playAt(i == null ? order[0] : i); },
+      pause() {
+        wanted = false;
+        if (mode === 'sp') sfSend('pause');
+        else { target = 0; ramp(); }
+      },
       resume() {
         if (pos < 0) { playAt(order[0]); return; }
         wanted = true;
+        if (mode === 'sp') { sfSend('resume'); onState('on', list[pos], pos); return; }
         const p = a.play();
         const ok = () => { target = 0.9; ramp(); onState('on', list[pos], pos); };
         if (p && p.then) p.then(ok).catch(() => { wanted = false; onState('blocked', list[pos], pos); }); else ok();
       },
-      stop() { wanted = false; cancelAnimationFrame(raf); a.pause(); a.removeAttribute('src'); try { a.load(); } catch (err) { /* nic */ } },
+      stop() {
+        wanted = false;
+        cancelAnimationFrame(raf);
+        a.pause();
+        a.removeAttribute('src');
+        try { a.load(); } catch (err) { /* nic */ }
+        sfStop();
+        if (sf) { window.removeEventListener('message', onMsg); sf.remove(); sf = null; }
+      },
       get current() { return pos >= 0 ? list[pos] : null; },
       get index() { return pos; },
     };
@@ -392,12 +505,21 @@
   }
 
   /* ---------------- Piosenki z rozmów ---------------- */
-  const SRC_LABEL = { sp: 'Spotify', yt: 'YouTube', am: 'Apple Music' };
+  const SRC_LABEL = { sp: 'Spotify', sl: 'Spotify', yt: 'YouTube', am: 'Apple Music' };
   const splitHint = (t) => (t ? String(t).split(/\s[·•–—-]\s/) : []);
   function songRows(S) {
     const R = S._music || null;
-    let list = S.songs.map((x, i) => ({ x, r: R ? R[i] : null, i }));
-    if (R) list = list.filter((o) => o.r || o.x.k.slice(0, 2) !== 'yt'); // filmy z YouTube, które nie są piosenkami, znikają
+    let list = S.songs.map((x, i) => ({ x, r: R ? R[i] : null, i, n: x.n }));
+    if (R) {
+      list = list.filter((o) => o.r || !/^(yt|sl):/.test(o.x.k)); // filmy z YouTube, które nie są piosenkami, i linki do albumów znikają
+      const seen = new Map();
+      list = list.filter((o) => {
+        const key = o.r ? (o.r.sp || `${o.r.title}|${o.r.artist}`).toLowerCase() : o.x.k;
+        if (seen.has(key)) { seen.get(key).n += o.n; return false; }
+        seen.set(key, o);
+        return true;
+      }).sort((p, q) => q.n - p.n);
+    }
     return list.slice(0, 5).map((o, j) => {
       const { x, r } = o;
       const hint = splitHint(x.t);
@@ -407,7 +529,7 @@
           <span class="song__n">${j + 1}</span>
           <span class="song__cover">${r && r.cover ? `<img src="${esc(r.cover)}" alt="" referrerpolicy="no-referrer">` : ICON.note}</span>
           <span class="song__t"><b>${esc(title)}</b><small>${esc(sub)}</small></span>
-          <span class="song__c">${fmt(x.n)}×</span>
+          <span class="song__c">${fmt(o.n)}×</span>
         </button>`;
     }).join('');
   }

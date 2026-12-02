@@ -140,12 +140,14 @@ function fold(s) {
 
 const RE_URL = /\bhttps?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+/gi;
 /* Linki do muzyki: Spotify (utwór), YouTube / YouTube Music, Apple Music (utwór) */
-const RE_SPOTIFY = /(?:open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/|embed\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/g;
+const RE_SPOTIFY = /(?:(?:open|play)\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/|embed\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/g;
+// Skrócone linki z aplikacji Spotify (spotify.link/…): utwór rozpoznajemy dopiero po włączeniu muzyki
+const RE_SPOTIFY_SHORT = /\bspotify(?:\.app)?\.link\/([A-Za-z0-9]{6,20})\b/g;
 const RE_YOUTUBE = /(?:youtube\.com\/(?:watch\?(?:[^\s#]*?&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/g;
 const RE_APPLE = /music\.apple\.com\/[a-z]{2}\/(?:album\/[^\s?]*\?(?:[^\s#]*?&)?i=|song\/(?:[^\s/?]+\/)?)(\d{5,})/g;
 function musicKeys(str, out) {
   if (!str) return out;
-  for (const [re, pre] of [[RE_SPOTIFY, 'sp:'], [RE_YOUTUBE, 'yt:'], [RE_APPLE, 'am:']]) {
+  for (const [re, pre] of [[RE_SPOTIFY, 'sp:'], [RE_SPOTIFY_SHORT, 'sl:'], [RE_YOUTUBE, 'yt:'], [RE_APPLE, 'am:']]) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(str))) { const k = pre + m[1]; if (!out.includes(k)) out.push(k); }

@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const VERSION = 9;
+  const VERSION = 10;
   /*
    * Co się dzieje po policzeniu statystyk:
    *   false: na czas zmiany wyglądu kart statystyk nie pokazujemy. Pojawia się kod QR,
