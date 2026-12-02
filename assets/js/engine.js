@@ -1,5 +1,5 @@
 /*
- * Messenger Wrapped — silnik analizy.
+ * Messenger Wrapped: silnik analizy.
  * Działa jako Web Worker (w przeglądarce) albo jako moduł Node (testy).
  * Wszystko liczy się lokalnie: ZIP czytamy kawałkami przez Blob.slice
  * i rozpakowujemy natywnym DecompressionStream, więc multimedia z archiwum
@@ -191,7 +191,7 @@ a aby ach acz aczkolwiek aj albo ale alez ani az bardziej bardzo bez bo bowiem b
 the a an and or but is are was were be been to of in on at for with it its this that i you he she we they me my your our so just like yes not do dont im its what how oh yeah ya yea u ur can will would there here have has had get got one all if then than about from
 `.trim().split(/\s+/));
 
-/* Słowa funkcyjne — zwrot nie może składać się wyłącznie z nich */
+/* Słowa funkcyjne: zwrot nie może składać się wyłącznie z nich */
 const FUNCTION_WORDS = new Set(`
 a i w we z ze na do o od po pod przez przy za dla u bez nad przed oraz lub albo ale bo zeby czy to sie jest sa ten ta te tym tego tej ja ty on ona my wy oni mi ci mu go jej nam was ich mnie cie tez juz no tak jak co by
 the a an and or but is are to of in on at for with it this that i you me my
@@ -260,6 +260,9 @@ function threadMeta(data, path) {
   }
   const base = path.split('/').pop() || path;
   const folder = /^message_\d+\.json$/i.test(base) ? path.slice(0, path.length - base.length - 1) : path.replace(/\.json$/i, '');
+  // Eksport czatów szyfrowanych dopisuje numer do nazwy: "Jan Kowalski_24" (plik "Jan Kowalski_24.json")
+  const numbered = title.match(/^(.*\S)_\d+$/);
+  if (numbered && (fold(base.replace(/\.json$/i, '')) === fold(title) || participants.some((p) => fold(p) === fold(numbered[1])))) title = numbered[1];
   return { list, participants, title, folder };
 }
 
@@ -276,7 +279,7 @@ function normalizeMessage(m) {
   if (text) text = fixText(text);
   if (text != null && !text.trim()) text = null;
 
-  const msg = { ts, s: sender, t: text, k: 'msg', ph: 0, vi: 0, au: 0, gi: 0, st: 0, fi: 0, ln: 0, rx: null, cd: 0 };
+  const msg = { ts, s: sender, t: text, k: 'msg', ph: 0, vi: 0, au: 0, gi: 0, st: 0, fi: 0, mx: 0, ln: 0, rx: null, cd: 0 };
   msg.ph = len(m.photos);
   msg.vi = len(m.videos);
   msg.au = len(m.audio_files) + len(m.audioFiles);
@@ -291,7 +294,8 @@ function normalizeMessage(m) {
       else if (PHOTO_EXT.test(uri)) msg.ph++;
       else if (VIDEO_EXT.test(uri)) msg.vi++;
       else if (AUDIO_EXT.test(uri)) msg.au++;
-      else msg.fi++;
+      else if (/\.[a-z0-9]{2,5}$/i.test(uri)) msg.fi++;
+      else msg.mx++; // np. "Failed to download media": wiadomo tylko, że to zdjęcie albo film
     }
   }
   const shareLink = m.share && typeof m.share.link === 'string';
@@ -301,7 +305,8 @@ function normalizeMessage(m) {
       if (!r) continue;
       const e = fixText(r.reaction || r.emoji || '');
       const a = fixText(typeof r.actor === 'string' ? r.actor : r.actor && r.actor.name ? r.actor.name : '');
-      if (e) msg.rx.push([a || '', e.replace(/️/g, '')]);
+      // "unknown" i inne teksty zamiast emoji: reakcja się liczy, ale bez emoji w rankingu
+      if (e) msg.rx.push([a || '', /^[\p{L}\p{N}\s_-]+$/u.test(e) ? '' : e.replace(/️/g, '')]);
     }
     if (!msg.rx.length) msg.rx = null;
   }
@@ -324,7 +329,7 @@ function normalizeMessage(m) {
       for (const re of SYS_PATTERNS) if (re.test(f)) { msg.k = 'sys'; return msg; }
       if (PLACEHOLDER.test(f)) {
         msg.t = null;
-        if (msg.ph + msg.vi + msg.au + msg.gi + msg.st + msg.fi === 0) {
+        if (msg.ph + msg.vi + msg.au + msg.gi + msg.st + msg.fi + msg.mx === 0) {
           if (/zdjec|photo/.test(f)) msg.ph = 1;
           else if (/gif/.test(f)) msg.gi = 1;
           else if (/naklejk|sticker/.test(f)) msg.st = 1;
@@ -342,7 +347,7 @@ function normalizeMessage(m) {
     msg.ln = urls ? urls.length : 0;
   }
   if (shareLink && !msg.ln) msg.ln = 1;
-  const hasMedia = msg.ph + msg.vi + msg.au + msg.gi + msg.st + msg.fi + msg.ln > 0;
+  const hasMedia = msg.ph + msg.vi + msg.au + msg.gi + msg.st + msg.fi + msg.mx + msg.ln > 0;
   if (!msg.t && !hasMedia) { msg.k = m.sticker ? 'msg' : 'sys'; }
   return msg;
 }
@@ -354,8 +359,16 @@ const state = {
   files: [],     // File[]
   threads: [],   // [{id, key, title, participants:Set, sources:[{fi, entry|null}], count, years:{}, first, last}]
   selfName: null,
+  candidates: [],
   sourceKinds: new Set(),
 };
+
+function setSelf(name) {
+  const known = state.threads.some((t) => t.participants.has(name));
+  if (!known) throw new EngineError('NO_SELF');
+  state.selfName = name;
+  return chatList();
+}
 
 function threadKey(meta) {
   const title = fold(meta.title || '');
@@ -423,7 +436,7 @@ async function indexFiles(files, progress) {
     const key = threadKey(meta);
     let th = byKey.get(key);
     if (!th) {
-      th = { id: 't' + byKey.size, key, title: meta.title, participants: new Set(), sources: [], count: 0, years: {}, ym: {}, first: Infinity, last: 0, senders: new Map(), seen: new Set() };
+      th = { id: 't' + byKey.size, key, title: meta.title, participants: new Set(), sources: [], count: 0, years: {}, ym: {}, first: Infinity, last: 0, senders: new Map(), seen: new Set(), stamps: [], who: new Map(), cut: null };
       byKey.set(key, th);
     }
     th.sources.push({ fi: job.fi, entry: job.entry, folder: meta.folder });
@@ -433,7 +446,7 @@ async function indexFiles(files, progress) {
     for (const raw of meta.list) {
       const m = normalizeMessage(raw);
       if (!m || m.k !== 'msg') continue;
-      const k = m.ts + '|' + m.s;
+      const k = m.ts + '|' + m.s + '|' + (m.t ? m.t.slice(0, 24) : ''); // jak w loadThreadMessages
       if (th.seen.has(k)) continue;
       th.seen.add(k);
       th.count++;
@@ -446,6 +459,8 @@ async function indexFiles(files, progress) {
       if (m.ts > th.last) th.last = m.ts;
       th.senders.set(m.s, (th.senders.get(m.s) || 0) + 1);
       th.participants.add(m.s);
+      if (!th.who.has(m.s)) th.who.set(m.s, Math.min(15, th.who.size));
+      th.stamps.push(m.ts * 16 + th.who.get(m.s)); // czas i nadawca w jednej liczbie (bez dodatkowych obiektów)
     }
     const now = Date.now();
     if (now - lastPing > 120 || done === jobs.length) {
@@ -456,7 +471,12 @@ async function indexFiles(files, progress) {
 
   const threads = [...byKey.values()].filter((t) => t.count > 0);
   if (!threads.length) throw new EngineError('NO_MESSAGES');
-  for (const t of threads) t.seen = null;
+  for (const t of threads) {
+    t.seen = null;
+    t.cut = cutStart(t.stamps);
+    t.stamps = null;
+    t.who = null;
+  }
 
   // Kim jest właściciel eksportu? Osoba obecna w większości rozmów.
   const presence = new Map();
@@ -465,6 +485,14 @@ async function indexFiles(files, progress) {
   let bestN = 0;
   for (const [p, n] of presence) if (n > bestN) { best = p; bestN = n; }
   if (threads.length >= 2 && bestN >= Math.max(2, threads.length * 0.6)) state.selfName = best;
+
+  // Gdy nie da się tego ustalić (np. jedna rozmowa), pytamy użytkownika. To są kandydaci
+  const sent = new Map();
+  for (const t of threads) for (const [s, n] of t.senders) bump(sent, s, n);
+  state.candidates = [...presence.keys()]
+    .filter((p) => !GENERIC_NAMES.test(fold(p)))
+    .sort((a, b) => (presence.get(b) - presence.get(a)) || ((sent.get(b) || 0) - (sent.get(a) || 0)))
+    .slice(0, 6);
 
   threads.sort((a, b) => b.count - a.count);
   threads.forEach((t, i) => { t.id = 't' + i; });
@@ -478,8 +506,31 @@ async function isZipBlob(f) {
   return dv.getUint32(0, true) === SIG_LOC;
 }
 
+/* Grupa bez nazwy: Meta skleja imiona ("Filip KowalskiandDenis Nowak"), składamy je po ludzku */
+function autoGroupTitle(title, people) {
+  if (people.length < 2) return null;
+  let rest = fold(title);
+  const found = [];
+  for (const p of [...people].sort((a, b) => b.length - a.length)) {
+    const f = fold(p);
+    const at = rest.indexOf(f);
+    if (!f || at < 0) continue;
+    found.push({ p, at });
+    rest = rest.slice(0, at) + ' '.repeat(f.length) + rest.slice(at + f.length);
+  }
+  if (found.length < 2 || rest.replace(/\band\b|\bi\b|[,&+\s]/g, '').length) return null;
+  const names = found.sort((a, b) => a.at - b.at).map((x) => x.p);
+  const shorts = shortNames(names);
+  if (shorts.length > 3) return `${shorts.slice(0, 3).join(', ')} i ${shorts.length - 3} innych`;
+  return `${shorts.slice(0, -1).join(', ')} i ${shorts[shorts.length - 1]}`;
+}
+
 function displayTitle(t) {
   const others = [...t.participants].filter((p) => p !== state.selfName);
+  if (t.participants.size > 2 && t.title) {
+    const auto = autoGroupTitle(t.title, others);
+    if (auto) return auto;
+  }
   if (t.title && !GENERIC_NAMES.test(fold(t.title))) return t.title;
   if (others.length) return others.slice(0, 3).join(', ') + (others.length > 3 ? ` i ${others.length - 3} innych` : '');
   return t.title || 'Rozmowa bez nazwy';
@@ -488,6 +539,7 @@ function displayTitle(t) {
 function chatList() {
   return {
     selfName: state.selfName,
+    candidates: state.selfName ? [] : state.candidates || [],
     chats: state.threads.map((t) => {
       const others = [...t.participants].filter((p) => p !== state.selfName);
       return {
@@ -501,6 +553,7 @@ function chatList() {
         first: t.first,
         last: t.last,
         ym: t.ym,
+        cut: t.cut,
       };
     }),
   };
@@ -543,6 +596,33 @@ const REPLY_WINDOW = 6 * HOUR;  // dłuższe przerwy nie są "odpowiedzią"
 
 function bump(map, key, n = 1) { map.set(key, (map.get(key) || 0) + n); }
 function top(map, n) { return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); }
+/*
+ * Czy eksport zaczyna się w środku rozmowy? Meta czasem ucina starszą historię
+ * (np. czat przeszedł na szyfrowanie, a starsze wiadomości są tylko w zwykłym eksporcie).
+ * Pewności nie ma, więc szukamy wyraźnego wzorca: długa, żywa rozmowa, która od pierwszej
+ * minuty w pliku idzie pełnym tempem: dużo wiadomości od obu stron w pierwszej godzinie
+ * i pierwsza "sesja" dużo dłuższa niż zwykle. Zwraca czas pierwszej wiadomości albo null.
+ */
+function cutStart(stamps) {
+  const n = stamps.length;
+  if (n < 300) return null;
+  stamps.sort((a, b) => a - b);
+  const ts = (i) => Math.floor(stamps[i] / 16);
+  const first = ts(0);
+  if (ts(n - 1) - first < 14 * DAY) return null;
+  let h1 = 0;
+  const who = new Set();
+  while (h1 < n && ts(h1) - first < HOUR) { who.add(stamps[h1] % 16); h1++; }
+  if (h1 < 30 || who.size < 2) return null;
+  const sessions = [];
+  let run = 1;
+  for (let i = 1; i < n; i++) {
+    if (ts(i) - ts(i - 1) > SESSION_GAP) { sessions.push(run); run = 1; } else run++;
+  }
+  sessions.push(run);
+  return sessions[0] >= 2 * median(sessions) ? first : null;
+}
+
 function median(arr) {
   if (!arr.length) return null;
   const s = Float64Array.from(arr).sort();
@@ -557,11 +637,18 @@ function shortNames(names) {
   const firsts = names.map((n) => n.split(/\s+/)[0]);
   return names.map((n, i) => {
     const f = firsts[i];
-    if (firsts.filter((x) => x === f).length > 1) {
-      const parts = n.split(/\s+/);
-      return parts.length > 1 ? `${f} ${parts[parts.length - 1][0]}.` : n;
+    const twins = names.filter((x, j) => j !== i && firsts[j] === f && x !== n);
+    if (!twins.length) return f || n;
+    const parts = n.split(/\s+/);
+    if (parts.length < 2) return n;
+    // Najkrótszy początek nazwiska, który odróżnia: "Maciek K.", a przy dwóch K: "Maciek Ka." i "Maciek Ku."
+    const last = parts[parts.length - 1];
+    const lastOf = (x) => { const p = x.split(/\s+/); return p.length > 1 ? p[p.length - 1] : ''; };
+    for (let k = 1; k < last.length; k++) {
+      const pre = last.slice(0, k).toLowerCase();
+      if (!twins.some((x) => lastOf(x).slice(0, k).toLowerCase() === pre)) return `${f} ${last.slice(0, k)}.`;
     }
-    return f || n;
+    return n;
   });
 }
 
@@ -592,7 +679,7 @@ function computeStats(all, opts) {
   const P = order.map((name, i) => ({
     name, short: shorts[i], self: name === opts.selfName,
     count: counts.get(name), share: 0, words: 0, chars: 0, textMsgs: 0,
-    emojis: 0, emojiMap: new Map(), photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, links: 0,
+    emojis: 0, emojiMap: new Map(), photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, mixed: 0, links: 0,
     night: 0, morning: 0, starters: 0, enders: 0, resp: [], laughs: 0, questions: 0, unsent: 0,
     reactGiven: 0, reactRecv: 0, bursts: [], wordMap: new Map(), little: {}, callsStarted: 0,
   }));
@@ -629,7 +716,7 @@ function computeStats(all, opts) {
     bump(byDay, m._di);
     if (m._h < 5) p.night++;
     if (m._h >= 5 && m._h < 9) p.morning++;
-    p.photos += m.ph; p.videos += m.vi; p.audio += m.au; p.gifs += m.gi; p.stickers += m.st; p.files += m.fi; p.links += m.ln;
+    p.photos += m.ph; p.videos += m.vi; p.audio += m.au; p.gifs += m.gi; p.stickers += m.st; p.files += m.fi; p.mixed += m.mx; p.links += m.ln;
 
     // sesje, odpowiedzi, serie
     if (!prev || m.ts - prev.ts > SESSION_GAP) {
@@ -701,7 +788,7 @@ function computeStats(all, opts) {
     if (m.rx) {
       for (const [actor, e] of m.rx) {
         reactTotal++;
-        bump(reactAll, e);
+        if (e) bump(reactAll, e);
         if (idx.has(actor)) P[idx.get(actor)].reactGiven++;
       }
       if (idx.has(m.s)) P[idx.get(m.s)].reactRecv += m.rx.length;
@@ -726,13 +813,15 @@ function computeStats(all, opts) {
     periodEnd = msgs[msgs.length - 1]._di;
   } else {
     periodStart = dayIndex(new Date(year, 0, 1));
+    // Ucięty początek w tym roku: liczymy dni (i średnią) od pierwszej wiadomości w pliku
+    if (opts.cut && new Date(opts.cut).getFullYear() === year) periodStart = Math.max(periodStart, dayIndex(new Date(opts.cut)));
     const yearEnd = dayIndex(new Date(year, 11, 31));
     const today = dayIndex(new Date(now));
     periodEnd = Math.min(yearEnd, Math.max(today, msgs[msgs.length - 1]._di));
   }
   const periodDays = Math.max(1, periodEnd - periodStart + 1);
 
-  // Mapa cieplna roku (dla trybu "cały czas" — ostatni rok z danymi)
+  // Mapa cieplna roku (dla trybu "cały czas": ostatni rok z danymi)
   const heatYear = year === 'all' ? msgs[msgs.length - 1]._y : year;
   const heatStart = dayIndex(new Date(heatYear, 0, 1));
   const heatLen = dayIndex(new Date(heatYear, 11, 31)) - heatStart + 1;
@@ -742,7 +831,8 @@ function computeStats(all, opts) {
 
   // Rok do roku
   let yoy = null;
-  if (year !== 'all') {
+  const cutYear = opts.cut ? new Date(opts.cut).getFullYear() : null;
+  if (year !== 'all' && cutYear !== year && cutYear !== year - 1) {
     const prevCount = all.reduce((n, m) => n + (m.k === 'msg' && m._y === year - 1 ? 1 : 0), 0);
     if (prevCount >= 50) yoy = { prevYear: year - 1, prev: prevCount, change: (total - prevCount) / prevCount };
   }
@@ -776,7 +866,7 @@ function computeStats(all, opts) {
     const real = p.bursts.filter((b) => b > 0);
     p.avgBurst = real.length ? real.reduce((a, b) => a + b, 0) / real.length : 1;
     p.avgWords = p.textMsgs ? p.words / p.textMsgs : 0;
-    p.media = p.photos + p.videos + p.audio + p.gifs + p.stickers + p.files;
+    p.media = p.photos + p.videos + p.audio + p.gifs + p.stickers + p.files + p.mixed;
     p.topEmoji = top(p.emojiMap, 3).map(([e, n]) => ({ e: displayEmoji(e), n }));
     p.nightShare = p.count ? p.night / p.count : 0;
     p.morningShare = p.count ? p.morning / p.count : 0;
@@ -798,8 +888,8 @@ function computeStats(all, opts) {
   const first = msgs[0];
   const media = P.reduce((acc, p) => {
     acc.photos += p.photos; acc.videos += p.videos; acc.audio += p.audio; acc.gifs += p.gifs;
-    acc.stickers += p.stickers; acc.files += p.files; acc.links += p.links; return acc;
-  }, { photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, links: 0 });
+    acc.stickers += p.stickers; acc.files += p.files; acc.mixed += p.mixed; acc.links += p.links; return acc;
+  }, { photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, mixed: 0, links: 0 });
 
   const little = LITTLE_WORDS.map((lw) => ({
     id: lw.id, label: lw.label, n: littleAll[lw.id],
@@ -809,7 +899,7 @@ function computeStats(all, opts) {
   const people = P.map((p) => ({
     name: p.name, short: p.short, self: p.self, count: p.count, share: p.share,
     words: p.words, avgWords: round(p.avgWords, 1), emojis: p.emojis, topEmoji: p.topEmoji,
-    photos: p.photos, videos: p.videos, audio: p.audio, gifs: p.gifs, stickers: p.stickers, links: p.links, media: p.media,
+    photos: p.photos, videos: p.videos, audio: p.audio, gifs: p.gifs, stickers: p.stickers, mixed: p.mixed, links: p.links, media: p.media,
     nightShare: p.nightShare, night: p.night, morningShare: p.morningShare,
     starters: p.starters, enders: p.enders,
     respMedian: p.respMedian, respFast: p.respFast, respN: p.respN,
@@ -832,6 +922,7 @@ function computeStats(all, opts) {
     words,
     perDay: total / periodDays,
     periodDays,
+    cut: opts.cut || null,
     activeDays: byDay.size,
     streak: { len: streak.len, from: isoDay(dateFromIndex(streak.from)), to: isoDay(dateFromIndex(streak.to)) },
     busiestDay: { date: isoDay(dateFromIndex(busiest.di)), n: busiest.n },
@@ -840,7 +931,7 @@ function computeStats(all, opts) {
     byHour, byWeekday, peakHour, favWeekday,
     months: monthsSeries, bestMonth: bestBucket.n > 0 ? bestBucket.i : null, monthsMode: year === 'all' ? 'years' : 'months',
     yoy,
-    first: { ts: first.ts, s: first.s, t: first.t ? first.t.slice(0, 220) : null, media: first.ph ? 'photo' : first.vi ? 'video' : first.au ? 'audio' : first.gi ? 'gif' : first.st ? 'sticker' : first.ln ? 'link' : null },
+    first: { ts: first.ts, s: first.s, t: first.t ? first.t.slice(0, 220) : null, media: first.ph ? 'photo' : first.vi ? 'video' : first.mx ? 'mixed' : first.au ? 'audio' : first.gi ? 'gif' : first.st ? 'sticker' : first.ln ? 'link' : null },
     people,
     emoji: top(emojiAll, 6).map(([e, n]) => ({ e: displayEmoji(e), n })),
     emojiTotal: [...emojiAll.values()].reduce((a, b) => a + b, 0),
@@ -939,7 +1030,7 @@ function signatureWords(p, P) {
   return out.sort((a, b) => b.score - a.score).slice(0, 3).map(({ w, n }) => ({ w, n }));
 }
 
-/* Typy rozmówców — każdy oparty o prawdziwą liczbę */
+/* Typy rozmówców, każdy oparty o prawdziwą liczbę */
 const PERSONAS = [
   { id: 'night', name: 'Nocny Marek', val: (p) => p.nightShare, thr: 0.1 },
   { id: 'morning', name: 'Ranny Ptaszek', val: (p) => p.morningShare, thr: 0.16 },
@@ -949,7 +1040,7 @@ const PERSONAS = [
   { id: 'emoji', name: 'Emoji-holik', val: (p) => p.emojiRate, thr: 0.35 },
   { id: 'starter', name: 'Inicjator', val: (p, c) => (c.sessions ? p.starters / c.sessions : 0) * c.peopleCount, thr: 1.25 },
   { id: 'laugh', name: 'Śmieszek', val: (p) => p.laughShare, thr: 0.14 },
-  { id: 'photo', name: 'Fotoreporter', val: (p) => (p.count ? (p.photos + p.videos) / p.count : 0), thr: 0.08 },
+  { id: 'photo', name: 'Fotoreporter', val: (p) => (p.count ? (p.photos + p.videos + (p.mixed || 0)) / p.count : 0), thr: 0.08 },
   { id: 'voice', name: 'Głosówkowicz', val: (p) => (p.audio >= 15 && p.count ? p.audio / p.count : 0), thr: 0.03 },
   { id: 'react', name: 'Reakcjonista', val: (p) => (p.count ? p.reactGiven / p.count : 0), thr: 0.08 },
   { id: 'curious', name: 'Ciekawski', val: (p) => p.questionShare, thr: 0.2 },
@@ -1009,12 +1100,335 @@ function personaValue(id, p, c) {
     case 'emoji': return { n: p.emojis, top: p.topEmoji[0] ? p.topEmoji[0].e : null };
     case 'starter': return c.sessions ? p.starters / c.sessions : 0;
     case 'laugh': return p.laughShare;
-    case 'photo': return p.photos + p.videos;
+    case 'photo': return p.photos + p.videos + (p.mixed || 0);
     case 'voice': return p.audio;
     case 'react': return p.reactGiven;
     case 'curious': return p.questionShare;
     default: return p.count;
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Podsumowanie ogólne: wszystkie rozmowy z perspektywy właściciela.
+ * Rozmowy czytamy po jednej i od razu zbijamy do liczników,
+ * więc w pamięci nigdy nie ma całego eksportu naraz.
+ * ------------------------------------------------------------------ */
+function overallAcc() {
+  const little = {};
+  const littleBy = {};
+  for (const lw of LITTLE_WORDS) { little[lw.id] = 0; littleBy[lw.id] = new Map(); }
+  return {
+    total: 0, sent: 0, received: 0,
+    byHourSent: new Array(24).fill(0), byHourAll: new Array(24).fill(0),
+    byWeekdaySent: new Array(7).fill(0), byWeekdayAll: new Array(7).fill(0),
+    byMonth: new Array(12).fill(0), byYear: new Map(), byDay: new Map(), dayTop: new Map(),
+    chats: [], senders: new Set(),
+    words: 0, textMsgs: 0, emojis: 0, emojiMap: new Map(), wordMap: new Map(), wordForms: new Map(), phraseMap: new Map(),
+    little, littleBy, laughs: 0, questions: 0, night: 0, morning: 0,
+    media: { photos: 0, videos: 0, audio: 0, gifs: 0, stickers: 0, files: 0, mixed: 0, links: 0 },
+    calls: { n: 0, sec: 0, longest: 0, longestChat: -1, missed: 0 },
+    reactGiven: 0, reactRecv: 0, reactMap: new Map(), unsent: 0,
+    youResp: [], themResp: [], dmSessions: 0, dmStarts: 0, burstSum: 0, burstN: 0,
+    first: null,
+  };
+}
+
+function addThread(A, t, all, year, self) {
+  const group = t.participants.size > 2;
+  const ci = A.chats.length;
+  const others = [...t.participants].filter((p) => p !== self);
+  const title = !group && others.length === 1 && !GENERIC_NAMES.test(fold(others[0])) ? others[0] : displayTitle(t);
+  const chat = { title, group, people: t.participants.size, firstEver: t.first, cut: t.cut, n: 0, sent: 0, resp: [], callSec: 0, calls: 0, nightN: 0 };
+  A.chats.push(chat);
+  const perDay = new Map();
+  let prev = null;
+  let burst = 0;
+  for (const m of all) {
+    if (m.k === 'sys') continue;
+    const d = new Date(m.ts);
+    const y = d.getFullYear();
+    if (year !== 'all' && y !== year) continue;
+    const mine = m.s === self;
+    if (m.k === 'unsent') { if (mine) A.unsent++; continue; }
+    if (m.k === 'call') {
+      if (m.cd > 0) {
+        A.calls.n++; A.calls.sec += m.cd; chat.callSec += m.cd; chat.calls++;
+        if (m.cd > A.calls.longest) { A.calls.longest = m.cd; A.calls.longestChat = ci; }
+      } else A.calls.missed++;
+      continue;
+    }
+    if (m.k !== 'msg') continue;
+
+    const h = d.getHours();
+    const wd = (d.getDay() + 6) % 7;
+    chat.n++;
+    A.total++;
+    A.byHourAll[h]++;
+    A.byWeekdayAll[wd]++;
+    A.byMonth[d.getMonth()]++;
+    bump(A.byYear, y);
+    bump(perDay, dayIndex(d));
+    if (h < 5) chat.nightN++;
+    if (!A.first || m.ts < A.first.m.ts) A.first = { m, ci };
+    if (m.rx) {
+      for (const [actor, e] of m.rx) {
+        if (actor === self) { A.reactGiven++; if (e) bump(A.reactMap, e); } else if (mine) A.reactRecv++;
+      }
+    }
+
+    // odpowiedzi, nowe rozmowy, serie (w obrębie tej jednej rozmowy)
+    if (prev) {
+      const gap = m.ts - prev.ts;
+      if (m.s !== prev.s && gap <= REPLY_WINDOW) {
+        if (mine) A.youResp.push(gap / 1000);
+        else if (prev.s === self) { A.themResp.push(gap / 1000); if (!group) chat.resp.push(gap / 1000); }
+      }
+    }
+    if (!group && (!prev || m.ts - prev.ts > SESSION_GAP)) { A.dmSessions++; if (mine) A.dmStarts++; }
+    if (mine) burst = prev && prev.s === self ? burst + 1 : 1;
+    else if (prev && prev.s === self) { A.burstSum += burst; A.burstN++; }
+    prev = m;
+
+    if (!mine) { A.received++; A.senders.add(m.s); continue; }
+
+    // Twoje wiadomości
+    A.sent++;
+    chat.sent++;
+    A.byHourSent[h]++;
+    A.byWeekdaySent[wd]++;
+    if (h < 5) A.night++;
+    else if (h < 9) A.morning++;
+    const md = A.media;
+    md.photos += m.ph; md.videos += m.vi; md.audio += m.au; md.gifs += m.gi; md.stickers += m.st; md.files += m.fi; md.mixed += m.mx; md.links += m.ln;
+    if (!m.t) continue;
+    const text = m.t;
+    A.textMsgs++;
+    const em = extractEmojis(text, []);
+    if (em.length) { A.emojis += em.length; for (const e of em) bump(A.emojiMap, e); }
+    if (RE_LAUGH.test(text)) A.laughs++;
+    if (text.indexOf('?') !== -1) A.questions++;
+    const clean = text.replace(RE_URL, ' ');
+    const folded = fold(clean);
+    for (const lw of LITTLE_WORDS) {
+      if (lw.re.test(folded)) { A.little[lw.id]++; bump(A.littleBy[lw.id], ci); }
+    }
+    const toks = clean.toLowerCase().match(RE_TOKEN) || [];
+    A.words += toks.length;
+    const keys = [];
+    for (const tok of toks) {
+      const key = fold(tok);
+      keys.push(key);
+      if (key.length < 3 || STOPWORDS.has(key) || RE_LAUGH_TOKEN.test(key) || /^\d+$/.test(key)) continue;
+      bump(A.wordMap, key);
+      if (tok !== key) bump(A.wordForms, key + '\u0000' + tok);
+    }
+    if (keys.length >= 2 && keys.length <= 30) addPhrases(keys, toks, A.phraseMap);
+  }
+  if (prev && prev.s === self) { A.burstSum += burst; A.burstN++; }
+  for (const [di, n] of perDay) {
+    bump(A.byDay, di, n);
+    const cur = A.dayTop.get(di);
+    if (!cur || n > cur.n) A.dayTop.set(di, { ci, n });
+  }
+}
+
+function finishOverall(A, opts) {
+  const { year, self } = opts;
+  const now = opts.now || Date.now();
+  const total = A.total;
+  if (!total) throw new EngineError('EMPTY_PERIOD');
+
+  // Dni, serie, rekord
+  const dayKeys = [...A.byDay.keys()].sort((a, b) => a - b);
+  let streak = { len: 0, from: dayKeys[0], to: dayKeys[0] };
+  let run = 1;
+  for (let i = 0; i < dayKeys.length; i++) {
+    if (i > 0 && dayKeys[i] === dayKeys[i - 1] + 1) run++; else run = 1;
+    if (run > streak.len) streak = { len: run, from: dayKeys[i - run + 1], to: dayKeys[i] };
+  }
+  let busiest = { di: dayKeys[0], n: 0 };
+  for (const [di, n] of A.byDay) if (n > busiest.n || (n === busiest.n && di < busiest.di)) busiest = { di, n };
+  const busiestTop = A.dayTop.get(busiest.di);
+
+  const lastDi = dayKeys[dayKeys.length - 1];
+  const lastYear = dateFromIndex(lastDi).getFullYear();
+  let periodStart; let periodEnd;
+  if (year === 'all') {
+    periodStart = dayKeys[0];
+    periodEnd = lastDi;
+  } else {
+    periodStart = dayIndex(new Date(year, 0, 1));
+    periodEnd = Math.min(dayIndex(new Date(year, 11, 31)), Math.max(dayIndex(new Date(now)), lastDi));
+  }
+  const periodDays = Math.max(1, periodEnd - periodStart + 1);
+
+  const heatYear = year === 'all' ? lastYear : year;
+  const heatStart = dayIndex(new Date(heatYear, 0, 1));
+  const heatLen = dayIndex(new Date(heatYear, 11, 31)) - heatStart + 1;
+  const heat = new Array(heatLen).fill(0);
+  for (const [di, n] of A.byDay) { const k = di - heatStart; if (k >= 0 && k < heatLen) heat[k] = n; }
+  const heatCutoff = year === 'all' ? heatLen : Math.min(heatLen, periodEnd - heatStart + 1);
+
+  let yoy = null;
+  // Porównanie z poprzednim rokiem nie ma sensu, gdy spora rozmowa jest ucięta w tym albo poprzednim roku
+  const cutN = year === 'all' ? 0 : state.threads
+    .filter((t) => t.cut && [year, year - 1].includes(new Date(t.cut).getFullYear()))
+    .reduce((n, t) => n + (t.years[year] || 0) + (t.years[year - 1] || 0), 0);
+  if (year !== 'all' && cutN < total * 0.05) {
+    const prevCount = state.threads.reduce((n, t) => n + (t.years[year - 1] || 0), 0);
+    if (prevCount >= 50) yoy = { prevYear: year - 1, prev: prevCount, change: (total - prevCount) / prevCount };
+  }
+
+  // Rozmowy i ludzie
+  const active = A.chats.filter((c) => c.n > 0).sort((a, b) => b.n - a.n);
+  const dms = active.filter((c) => !c.group);
+  const groups = active.filter((c) => c.group);
+  // Ty też jesteś w puli imion: "Maciek K." zamiast drugiego "Maciek"
+  const dmShorts = shortNames([...dms.map((c) => c.title), self]).slice(0, dms.length);
+  dms.forEach((c, i) => { c.short = dmShorts[i]; });
+  groups.forEach((c) => { c.short = c.title; });
+  const nameOf = (ci) => (ci >= 0 && A.chats[ci] ? A.chats[ci].short || A.chats[ci].title : null);
+  const groupN = groups.reduce((a, c) => a + c.n, 0);
+  const groupSent = groups.reduce((a, c) => a + c.sent, 0);
+  const newChats = year === 'all' ? [] : active.filter((c) => !c.cut && new Date(c.firstEver).getFullYear() === year && c.n >= 5);
+
+  // Czas odpowiedzi
+  const youResp = A.youResp.length >= 8 ? median(A.youResp) : null;
+  const themResp = A.themResp.length >= 8 ? median(A.themResp) : null;
+  const youFast = A.youResp.length >= 8 ? A.youResp.filter((s) => s < 60).length / A.youResp.length : null;
+  const fastest = dms.filter((c) => c.resp.length >= 8)
+    .map((c) => ({ name: c.title, short: c.short, median: median(c.resp) }))
+    .sort((a, b) => a.median - b.median).slice(0, 3);
+
+  // Słowa (tylko Twoje wiadomości)
+  const formFor = (key) => {
+    let best = key; let bestN = 0;
+    for (const [k, n] of A.wordForms) {
+      if (k.startsWith(key + '\u0000') && n > bestN) { best = k.slice(key.length + 1); bestN = n; }
+    }
+    return best;
+  };
+  const wordsTop = top(A.wordMap, 8).map(([k, n]) => ({ w: formFor(k), n }));
+
+  const little = LITTLE_WORDS.map((lw) => {
+    const by = top(A.littleBy[lw.id], 1)[0];
+    return { id: lw.id, label: lw.label, n: A.little[lw.id], to: by && by[1] >= 2 ? nameOf(by[0]) : null };
+  }).filter((x) => x.n >= 3).sort((a, b) => b.n - a.n);
+
+  const nightChat = active.filter((c) => c.nightN >= 10).sort((a, b) => b.nightN - a.nightN)[0];
+  const callChat = active.filter((c) => c.callSec > 0).sort((a, b) => b.callSec - a.callSec)[0];
+
+  // Twój typ
+  const P = {
+    count: A.sent,
+    nightShare: A.sent ? A.night / A.sent : 0,
+    morningShare: A.sent ? A.morning / A.sent : 0,
+    respMedian: youResp,
+    avgWords: A.textMsgs ? A.words / A.textMsgs : 0,
+    avgBurst: A.burstN ? A.burstSum / A.burstN : 1,
+    emojiRate: A.sent ? A.emojis / A.sent : 0,
+    emojis: A.emojis,
+    topEmoji: top(A.emojiMap, 1).map(([e, n]) => ({ e: displayEmoji(e), n })),
+    starters: A.dmStarts,
+    laughShare: A.textMsgs ? A.laughs / A.textMsgs : 0,
+    photos: A.media.photos, videos: A.media.videos, mixed: A.media.mixed, audio: A.media.audio,
+    reactGiven: A.reactGiven,
+    questionShare: A.textMsgs ? A.questions / A.textMsgs : 0,
+  };
+  const pc = { sessions: A.dmSessions, peopleCount: 2 };
+  const traits = PERSONAS.map((def) => ({ def, v: def.val(P, pc) }))
+    .filter((x) => x.v && x.v >= x.def.thr)
+    .sort((a, b) => b.v / b.def.thr - a.v / a.def.thr)
+    .slice(0, 2)
+    .map((x) => ({ id: x.def.id, name: x.def.name, value: personaValue(x.def.id, P, pc) }));
+  if (!traits.length) traits.push({ id: 'regular', name: 'Stały Bywalec', value: A.sent });
+
+  const useSent = A.sent >= 30;
+  const byHour = useSent ? A.byHourSent : A.byHourAll;
+  const byWeekday = useSent ? A.byWeekdaySent : A.byWeekdayAll;
+  const monthsSeries = year === 'all'
+    ? [...A.byYear.entries()].sort((a, b) => a[0] - b[0]).map(([y, n]) => ({ label: String(y), n }))
+    : A.byMonth.map((n, i) => ({ label: i, n }));
+  const bestBucket = monthsSeries.reduce((b, x, i) => (x.n > b.n ? { i, n: x.n } : b), { i: 0, n: -1 });
+
+  const fm = A.first.m;
+  const fc = A.chats[A.first.ci];
+  const senderShort = shortNames([fm.s])[0];
+
+  return {
+    v: 2,
+    kind: 'overall',
+    year,
+    title: 'Mój rok',
+    selfName: self,
+    selfShort: shortNames([self])[0],
+    generatedAt: now,
+    offline: !!opts.offline,
+    range: { from: dateFromIndex(dayKeys[0]).getTime(), to: dateFromIndex(lastDi).getTime(), firstEver: state.threads.reduce((a, t) => Math.min(a, t.first), Infinity) },
+    total,
+    sent: A.sent,
+    received: A.received,
+    words: A.words,
+    avgWords: A.textMsgs ? round(A.words / A.textMsgs, 1) : 0,
+    perDay: total / periodDays,
+    sentPerDay: A.sent / periodDays,
+    periodDays,
+    activeDays: A.byDay.size,
+    streak: { len: streak.len, from: isoDay(dateFromIndex(streak.from)), to: isoDay(dateFromIndex(streak.to)) },
+    busiestDay: { date: isoDay(dateFromIndex(busiest.di)), n: busiest.n, top: busiestTop ? nameOf(busiestTop.ci) : null, topN: busiestTop ? busiestTop.n : 0 },
+    heat: { year: heatYear, start: isoDay(new Date(heatYear, 0, 1)), days: heat, cutoff: heatCutoff },
+    byHour, byWeekday,
+    peakHour: byHour.indexOf(Math.max(...byHour)),
+    favWeekday: byWeekday.indexOf(Math.max(...byWeekday)),
+    hourOf: useSent ? 'sent' : 'all',
+    months: monthsSeries, bestMonth: bestBucket.n > 0 ? bestBucket.i : null, monthsMode: year === 'all' ? 'years' : 'months',
+    yoy,
+    chats: { n: active.length, dms: dms.length, groups: groups.length, groupN, groupSent, newN: newChats.length, newTop: newChats.slice(0, 3).map((c) => c.short) },
+    people: A.senders.size,
+    topPeople: dms.slice(0, 5).map((c) => ({ name: c.title, short: c.short, n: c.n, sent: c.sent, share: c.n / total })),
+    topGroups: groups.slice(0, 3).map((c) => ({ name: c.title, n: c.n, sent: c.sent, people: c.people })),
+    first: {
+      ts: fm.ts, mine: fm.s === self, s: senderShort, chat: fc.short || fc.title, group: fc.group,
+      t: fm.t ? fm.t.slice(0, 220) : null,
+      media: fm.ph ? 'photo' : fm.vi ? 'video' : fm.mx ? 'mixed' : fm.au ? 'audio' : fm.gi ? 'gif' : fm.st ? 'sticker' : fm.ln ? 'link' : null,
+    },
+    resp: { you: youResp, them: themResp, youFast, fastest },
+    nightShare: P.nightShare,
+    nightChat: nightChat ? nightChat.short : null,
+    emoji: top(A.emojiMap, 6).map(([e, n]) => ({ e: displayEmoji(e), n })),
+    emojiTotal: A.emojis,
+    words_top: wordsTop,
+    phrases: pickPhrases(A.phraseMap),
+    little,
+    laughs: A.laughs,
+    questions: A.questions,
+    unsent: A.unsent,
+    media: A.media,
+    calls: { n: A.calls.n, sec: A.calls.sec, longest: A.calls.longest, missed: A.calls.missed, topWith: callChat ? callChat.short : null, topSec: callChat ? callChat.callSec : 0 },
+    reactions: { given: A.reactGiven, recv: A.reactRecv, top: top(A.reactMap, 4).map(([e, n]) => ({ e: displayEmoji(e), n })) },
+    startShare: A.dmSessions >= 8 ? A.dmStarts / A.dmSessions : null,
+    traits,
+  };
+}
+
+async function generateOverall(year, opts, progress) {
+  const self = state.selfName;
+  if (!self) throw new EngineError('NO_SELF');
+  const threads = state.threads.filter((t) => (year === 'all' ? t.count : t.years[year] || 0) > 0);
+  if (!threads.length) throw new EngineError('EMPTY_PERIOD');
+  const A = overallAcc();
+  let lastPing = 0;
+  for (let i = 0; i < threads.length; i++) {
+    const now = Date.now();
+    if (now - lastPing > 100 || i === threads.length - 1) {
+      lastPing = now;
+      progress({ phase: 'overall', done: i + 1, total: threads.length });
+    }
+    const all = await loadThreadMessages(threads[i], () => {});
+    addThread(A, threads[i], all, year, self);
+  }
+  progress({ phase: 'stats' });
+  return finishOverall(A, { year, self, offline: opts && opts.offline, now: opts && opts.now });
 }
 
 /* ------------------------------------------------------------------ *
@@ -1032,6 +1446,7 @@ async function generate(chatId, year, opts, progress) {
     selfName: state.selfName,
     offline: opts && opts.offline,
     now: opts && opts.now,
+    cut: thread.cut,
   });
 }
 
@@ -1040,7 +1455,7 @@ function serializeError(err) {
   return { code: 'UNKNOWN', detail: String(err && err.message ? err.message : err) };
 }
 
-const api = { indexFiles, generate, computeStats, normalizeMessage, fixText, extractEmojis, listZip, readZipText, EngineError, state };
+const api = { indexFiles, generate, generateOverall, setSelf, computeStats, normalizeMessage, fixText, extractEmojis, listZip, readZipText, EngineError, state };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = api;
@@ -1053,7 +1468,9 @@ if (typeof module !== 'undefined' && module.exports) {
       if (cmd === 'ping') result = { ok: true, decompress: typeof DecompressionStream !== 'undefined' };
       else if (cmd === 'index') result = await indexFiles(payload.files, progress);
       else if (cmd === 'generate') result = await generate(payload.chatId, payload.year, payload, progress);
-      else if (cmd === 'reset') { state.files = []; state.threads = []; state.selfName = null; result = true; }
+      else if (cmd === 'overall') result = await generateOverall(payload.year, payload, progress);
+      else if (cmd === 'setSelf') result = setSelf(payload.name);
+      else if (cmd === 'reset') { state.files = []; state.threads = []; state.selfName = null; state.candidates = []; result = true; }
       else throw new EngineError('BAD_CMD');
       self.postMessage({ id, type: 'done', result });
     } catch (err) {

@@ -1,23 +1,22 @@
 /*
- * Messenger Wrapped — service worker.
+ * Messenger Wrapped: service worker.
  * Trzyma kopię plików strony, żeby działała po odświeżeniu w trybie samolotowym.
  * Najpierw sieć (zawsze najnowsza wersja), w razie braku sieci kopia.
  * Nie dotyka zapytań "__ping" (sprawdzanie trybu samolotowego).
  */
-const CACHE = 'mw-v5';
+const CACHE = 'mw-v7';
 const CORE = [
   './',
   'index.html',
-  'app.html',
-  'assets/js/teaser.js?v=5',
-  'assets/css/fonts.css?v=5',
-  'assets/css/stories.css?v=5',
-  'assets/css/app.css?v=5',
-  'assets/js/stories.js?v=5',
-  'assets/js/exporter.js?v=5',
-  'assets/js/demo.js?v=5',
-  'assets/js/app.js?v=5',
-  'assets/js/engine.js?v=5',
+  'assets/css/fonts.css?v=7',
+  'assets/css/stories.css?v=7',
+  'assets/css/app.css?v=7',
+  'assets/js/stories.js?v=7',
+  'assets/js/exporter.js?v=7',
+  'assets/js/demo.js?v=7',
+  'assets/js/app.js?v=7',
+  'assets/js/engine.js?v=7',
+  'assets/js/count.js?v=7',
   'assets/fonts/anybody-latin.woff2',
   'assets/fonts/anybody-latin-ext.woff2',
   'assets/fonts/figtree-latin.woff2',

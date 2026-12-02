@@ -1,11 +1,11 @@
 /*
- * Messenger Wrapped — strona główna i wybór rozmowy
+ * Messenger Wrapped: strona główna i wybór rozmowy
  *
  * Kierunek (brief):
  * 1. Kto wchodzi: ktoś, kto zobaczył czyjeś Wrapped w relacji. Pytania, po kolei:
  *    jak zrobić swoje? czy ktoś przeczyta moje wiadomości? skąd wziąć plik?
  *    Pierwszy ekran: przykładowe karty + panel z trzema krokami, w tym od razu pole na plik.
- * 2. Wzorzec: generatory typu Receiptify/Instafest — przykład wyniku na wierzchu i jedno działanie;
+ * 2. Wzorzec: generatory typu Receiptify/Instafest: przykład wyniku na wierzchu i jedno działanie;
  *    same karty jak relacje w Messengerze/Instagramie.
  * 3. Świat tematu: niebieski wysłanego dymka, pomarańczowy przełącznik trybu samolotowego
  *    z ustawień telefonu, paski postępu relacji, plik ZIP z eksportu.
@@ -359,6 +359,33 @@ body.is-dragging .dropzone-overlay p { transform: none; }
 .row:hover .spark i.is-top { background: var(--blue); }
 .empty { padding: 28px 14px; color: var(--ink-2); text-align: center; }
 
+/* Twój rok: główne podsumowanie */
+.me .tabs--years { margin-top: 14px; }
+.me__body { display: grid; gap: 18px; padding: 22px 14px 14px; }
+.me__title { font-family: var(--font-display); font-weight: 800; font-stretch: 108%; font-size: clamp(22px, 3.2vw, 26px); line-height: 1.1; letter-spacing: -0.01em; }
+.me__nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.me__nums > div { display: grid; gap: 2px; align-content: start; }
+.me__nums dd { order: -1; font-family: var(--font-display); font-weight: 900; font-stretch: 112%; font-size: clamp(26px, 5vw, 40px); line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.me__nums dt { font-size: 15px; color: var(--ink-2); }
+.me__who { display: grid; gap: 10px; padding: 14px; border-radius: 20px; background: var(--lilac); }
+.me__who[hidden] { display: none; }
+.me__cut { padding: 12px 14px; border-radius: 16px; background: #fff4d6; color: var(--ink); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
+.me__cut[hidden] { display: none; }
+.row__cut { color: #9a5b00; font-weight: 700; }
+.me__q { font-weight: 700; }
+.me__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.me__chips .btn { background: #fff; }
+.me__chips .btn:hover { background: #fff; box-shadow: inset 0 0 0 2px var(--blue); }
+.me__go { justify-self: stretch; min-height: 60px; font-size: 18px; }
+.me__go[disabled] { opacity: 0.5; cursor: not-allowed; }
+.me__go.is-busy { opacity: 1; cursor: progress; background: var(--blue-2); }
+.me__msg { min-height: 1.4em; margin-top: -8px; font-size: 15px; color: var(--ink-2); text-align: center; font-variant-numeric: tabular-nums; }
+.me__msg:empty { display: none; }
+.me__msg.is-err { color: var(--err); font-weight: 700; }
+.pick__sub { margin-top: 44px; font-family: var(--font-display); font-weight: 800; font-stretch: 108%; font-size: clamp(24px, 3.6vw, 30px); line-height: 1.1; letter-spacing: -0.01em; scroll-margin-top: 16px; }
+.pick__subp { margin-top: 8px; max-width: 60ch; color: var(--on-blue-2); font-size: 16px; text-wrap: pretty; }
+.pick__sub + .pick__subp + .pick__panel { margin-top: 16px; }
+
 /* Przejścia widoków */
 .view.is-entering { animation: view-in 320ms var(--ease-out) both; }
 @keyframes view-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -437,6 +464,12 @@ body.is-dragging .dropzone-overlay p { transform: none; }
   .pick__title { font-size: 34px; }
   .pick { padding-left: 16px; padding-right: 16px; }
   .pick__panel { padding: 4px 6px 8px; }
+  .me__body { padding: 18px 8px 8px; gap: 16px; }
+  .me__nums { gap: 8px; }
+  .me__nums dd { font-size: 26px; font-stretch: 104%; }
+  .me__nums dt { font-size: 14px; }
+  .pick__sub { margin-top: 36px; font-size: 24px; }
+  .pick__subp { font-size: 15px; }
   .row { padding: 12px 10px; gap: 12px; }
   .wrap { padding: 0 16px; }
   .top__main { padding-left: 16px; padding-right: 16px; }

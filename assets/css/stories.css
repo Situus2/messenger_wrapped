@@ -1,14 +1,14 @@
 /*
- * Messenger Wrapped — karty podsumowania (stories)
+ * Messenger Wrapped: karty podsumowania (stories)
  *
  * Kierunek:
  * - Świat tematu: gradient wysłanego dymka Messengera (niebieski → fiolet → róż),
  *   szary dymek odebranej wiadomości, trzy kropki "pisze…", przełącznik trybu samolotowego.
  * - Każda karta to pełne pole jednego koloru z tego gradientu (jak plakat), a nie
  *   szklana karta na ciemnym tle. Kolor tła płynnie przechodzi między kartami.
- * - Typografia: Anybody (zmienna szerokość 50–150%) — liczby "rozciągają się" przy
+ * - Typografia: Anybody (zmienna szerokość 50–150%), liczby "rozciągają się" przy
  *   odsłonie jak dymek, który się wypełnia; Figtree jako tekst, bo jest przyjazny jak UI czatu.
- * - Kształty: dymki czatu — duży promień z jednym ostrym rogiem po stronie nadawcy.
+ * - Kształty: dymki czatu: duży promień z jednym ostrym rogiem po stronie nadawcy.
  * - Ruch-podpis: kropki "pisze…" zamieniają się w odpowiedź (dymek rośnie do treści).
  */
 
@@ -399,6 +399,8 @@
 .lw__bar i { flex: var(--v) 1 0; background: var(--pa); transform: scaleX(0); transform-origin: left; }
 .lw__bar i + i { background: var(--pb); transform-origin: right; }
 .card.is-live .lw__bar i { animation: grow-x 1000ms var(--ease-out) both; animation-delay: var(--d, 0ms); }
+.lw__to { grid-column: 1 / -1; font-size: 15px; font-weight: 600; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lw__to b { color: var(--ink); font-weight: 800; }
 .legend { display: flex; gap: 18px; font-size: 14px; font-weight: 700; color: var(--soft); }
 .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--pa); margin-right: 7px; vertical-align: 0; }
 .legend span + span::before { background: var(--pb); }

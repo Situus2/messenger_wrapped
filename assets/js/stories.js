@@ -1,5 +1,5 @@
 /*
- * Messenger Wrapped — karty podsumowania i odtwarzacz w stylu stories.
+ * Messenger Wrapped: karty podsumowania i odtwarzacz w stylu stories.
  * Samodzielny plik: używa go aplikacja i wyeksportowany plik HTML.
  * WrappedStories.mount(element, stats, { onClose, onAnother, onShare, onExport, standalone })
  */
@@ -52,7 +52,7 @@
     return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
   function durShort(sec) {
-    if (sec == null) return '—';
+    if (sec == null) return 'brak';
     if (sec < 60) return `${Math.round(sec)} s`;
     if (sec < 3600) {
       const m = Math.floor(sec / 60);
@@ -120,6 +120,93 @@
     };
   }
 
+  /* ---------------- Wspólne elementy kart ---------------- */
+  function heatRows(H) {
+    const start = toDate(H.start);
+    const max = Math.max(1, ...H.days);
+    let rows = '';
+    let idx = 0;
+    for (let mo = 0; mo < 12; mo++) {
+      const dim = new Date(start.getFullYear(), mo + 1, 0).getDate();
+      let cells = '';
+      for (let d = 0; d < dim; d++, idx++) {
+        const n = H.days[idx] || 0;
+        const future = idx >= H.cutoff;
+        let attr;
+        if (future) attr = 'data-l="f" style="--i:' + idx + ';--o:1;--s:0.55"';
+        else if (!n) attr = 'data-l="0" style="--i:' + idx + ';--o:1;--s:0.5"';
+        else {
+          const lv = Math.min(1, Math.sqrt(n / max));
+          attr = `style="--i:${idx};--o:${(0.35 + lv * 0.65).toFixed(2)};--s:${(0.62 + lv * 0.38).toFixed(2)}"`;
+        }
+        cells += `<i ${attr}></i>`;
+      }
+      rows += `<div class="year__row"><span>${MONTH_SHORT[mo]}</span>${cells}</div>`;
+    }
+    return rows;
+  }
+  function clockSvg(S) {
+    const max = Math.max(1, ...S.byHour);
+    const R0 = 34;
+    const R1 = 49;
+    let lines = '';
+    S.byHour.forEach((n, h) => {
+      const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
+      const len = Math.max(1.5, (n / max) * (R1 - R0));
+      const x1 = 50 + Math.cos(a) * R0;
+      const y1 = 50 + Math.sin(a) * R0;
+      const x2 = 50 + Math.cos(a) * (R0 + len);
+      const y2 = 50 + Math.sin(a) * (R0 + len);
+      const cls = h === S.peakHour ? 'is-peak' : h < 5 ? 'is-night' : '';
+      lines += `<line class="${cls}" x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" pathLength="1" stroke-dasharray="1" style="--i:${h};--len:1;stroke-width:3.4"/>`;
+    });
+    const labels = [[0, '0'], [6, '6'], [12, '12'], [18, '18']].map(([h, t]) => {
+      const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
+      return `<text x="${(50 + Math.cos(a) * 55).toFixed(1)}" y="${(50 + Math.sin(a) * 55 + 1.6).toFixed(1)}" text-anchor="middle" style="font-size:4.6px">${t}</text>`;
+    }).join('');
+    return `<div class="clock" style="--d:500ms">
+        <svg viewBox="0 0 100 100" aria-hidden="true">${lines}${labels}</svg>
+        <div class="clock__mid"><div class="hero" data-a="stretch" style="--d:1300ms;--chars:5">${S.peakHour}:00</div></div>
+      </div>`;
+  }
+  function monthBars(S) {
+    const series = S.months;
+    const max = Math.max(...series.map((x) => x.n));
+    const isYears = S.monthsMode === 'years';
+    return series.map((x, i) => `<div class="${i === S.bestMonth ? 'is-best' : ''}" style="--i:${i}"><b style="--v:${(x.n / max).toFixed(4)}"></b><span>${isYears ? esc(String(x.label).slice(2)) : MONTH_INI[i]}</span></div>`).join('');
+  }
+  function podium(list) {
+    const [e1, e2, e3, ...rest] = list;
+    const col = (e, d) => `<div><span class="e" data-a="pop" style="--d:${d + 500}ms">${esc(e.e)}</span><span class="col" style="--d:${d}ms">${fmt(e.n)}</span></div>`;
+    return `<div class="podium">${col(e2, 900)}${col(e1, 1300)}${col(e3, 600)}</div>
+      ${rest.length ? `<div class="rest" data-a="rise" style="--d:2200ms">${rest.map((e) => `<span><span class="e2">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>` : ''}`;
+  }
+  function mediaItems(m) {
+    return [
+      [m.photos, 'zdjęcie', 'zdjęcia', 'zdjęć'],
+      [m.mixed, 'zdjęcie lub film', 'zdjęcia lub filmy', 'zdjęć lub filmów'],
+      [m.videos, 'film', 'filmy', 'filmów'],
+      [m.audio, 'głosówka', 'głosówki', 'głosówek'],
+      [m.gifs, 'GIF', 'GIF-y', 'GIF-ów'],
+      [m.stickers, 'naklejka', 'naklejki', 'naklejek'],
+      [m.links, 'link', 'linki', 'linków'],
+    ].filter((x) => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 6);
+  }
+  function mediaTiles(items) {
+    return items.map((x, i) => `<div class="tile" data-a="rise" style="--d:${500 + i * 160}ms">${counter(x[0], { d: 500 + i * 160, a: 'fade' })}<p>${plural(x[0], x[1], x[2], x[3])}</p></div>`).join('');
+  }
+  function phraseRows(list) {
+    return list.slice(0, 4).map((p, i) => `
+        <div class="row" data-a="rise" style="--d:${600 + i * 420}ms"><span class="bubble">${esc(p.t)}</span><span class="cnt">${fmt(p.n)} ${plural(p.n, 'raz', 'razy', 'razy')}</span></div>`).join('');
+  }
+  function yoyChip(S) {
+    if (!S.yoy) return '';
+    const ch = Math.round(Math.abs(S.yoy.change) * 100);
+    return ch >= 1
+      ? `<span class="chip" data-a="pop" style="--d:2600ms">o ${ch}% ${S.yoy.change > 0 ? 'więcej' : 'mniej'} niż w ${S.yoy.prevYear}</span>`
+      : `<span class="chip" data-a="pop" style="--d:2600ms">tyle samo co w ${S.yoy.prevYear}</span>`;
+  }
+
   /* ---------------- Karty ---------------- */
   const CARDS = [];
   const card = (id, pal, fn, dur) => CARDS.push({ id, pal, fn, dur: dur || 7500 });
@@ -139,34 +226,30 @@
 
   card('first', 'lilac', (S, c) => {
     const f = S.first;
-    const mediaLabel = { photo: 'wysłane zdjęcie', video: 'wysłany film', audio: 'wiadomość głosowa', gif: 'wysłany GIF', sticker: 'naklejka', link: 'link' }[f.media] || 'załącznik';
+    const mediaLabel = { photo: 'wysłane zdjęcie', video: 'wysłany film', mixed: 'wysłane zdjęcie lub film', audio: 'wiadomość głosowa', gif: 'wysłany GIF', sticker: 'naklejka', link: 'link' }[f.media] || 'załącznik';
     const short = (S.people.find((p) => p.name === f.s) || { short: f.s }).short;
+    // Eksport zaczyna się w środku rozmowy: to nie jest prawdziwy początek
+    const cut = !!S.cut && Math.abs(f.ts - S.cut) < 1000;
     const emojiOnly = !!f.t && f.t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|‍|️|\s)+$/u.test(f.t);
     return `
-      <div class="lead">${words(c.all ? 'Tak to się zaczęło' : `Tak zaczął się ${c.group ? 'ten' : 'wasz'} ${S.year}`)}</div>
+      <div class="lead">${words(cut ? 'Najstarsza wiadomość w pliku' : c.all ? 'Tak to się zaczęło' : `Tak zaczął się ${c.group ? 'ten' : 'wasz'} ${S.year}`)}</div>
       <div class="thread" style="margin-top:10px">
         <div class="who" data-a="fade" style="--d:600ms">${esc(short)}</div>
         <div class="tb tb--soft" data-a="rise" data-tb data-wait="1400" data-grow="bubble" style="--d:700ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text"></span></div>
         <div class="bubble ${emojiOnly ? 'bubble--emoji' : 'bubble--grad'}" data-a="${emojiOnly ? 'pop' : 'rise'}" data-after-tb style="--d:0ms;display:none">${f.t ? esc(f.t) : `<i>${mediaLabel}</i>`}</div>
       </div>
-      <p class="txt" data-a="rise" style="--d:2400ms">${cap(dayLabel(f.ts, c.all))}, godz. ${timeLabel(f.ts)}.</p>
+      <p class="txt" data-a="rise" style="--d:2400ms">${cap(dayLabel(f.ts, c.all))}, godz. ${timeLabel(f.ts)}.${cut ? ' Wcześniejszych wiadomości nie ma w eksporcie.' : ''}</p>
     `;
   });
 
   card('total', 'blue', (S, c) => {
     const per = S.perDay >= 1 ? `Średnio <b>${fmt(S.perDay, S.perDay < 10 ? 1 : 0)}</b> dziennie.` : `Średnio <b>${fmt(S.perDay * 7, 1)}</b> w tygodniu.`;
-    let chip = '';
-    if (S.yoy) {
-      const ch = Math.round(Math.abs(S.yoy.change) * 100);
-      if (ch >= 1) chip = `<span class="chip" data-a="pop" style="--d:2600ms">o ${ch}% ${S.yoy.change > 0 ? 'więcej' : 'mniej'} niż w ${S.yoy.prevYear}</span>`;
-      else chip = `<span class="chip" data-a="pop" style="--d:2600ms">tyle samo co w ${S.yoy.prevYear}</span>`;
-    }
     return `
       <div class="lead">${words(`${c.inY} ${c.where} padło`)}</div>
       ${counter(S.total, { d: 500 })}
       <div class="unit" data-a="rise" style="--d:900ms">${plural(S.total, 'wiadomość', 'wiadomości', 'wiadomości')}</div>
       <p class="txt" data-a="rise" style="--d:1900ms">${per}</p>
-      ${chip}
+      ${yoyChip(S)}
     `;
   });
 
@@ -207,85 +290,44 @@
     const series = S.months;
     const nonzero = series.filter((x) => x.n > 0).length;
     if (S.bestMonth == null || nonzero < 2) return null;
-    const max = Math.max(...series.map((x) => x.n));
     const best = series[S.bestMonth];
     const isYears = S.monthsMode === 'years';
-    const bars = series.map((x, i) => `<div class="${i === S.bestMonth ? 'is-best' : ''}" style="--i:${i}"><b style="--v:${(x.n / max).toFixed(4)}"></b><span>${isYears ? esc(String(x.label).slice(2)) : MONTH_INI[i]}</span></div>`).join('');
     return `
       <div class="lead">${words(isYears ? 'Najlepszy rok' : 'Najgorętszy miesiąc')}</div>
       <div class="big-name" data-a="stretch" style="--d:500ms">${isYears ? esc(best.label) : cap(MONTHS[S.bestMonth])}</div>
       <p class="txt" data-a="rise" style="--d:900ms"><b>${fmt(best.n)}</b> ${plural(best.n, 'wiadomość', 'wiadomości', 'wiadomości')}.</p>
-      <div class="bars" style="--n:${series.length};--d:1200ms;margin-top:8px">${bars}</div>
+      <div class="bars" style="--n:${series.length};--d:1200ms;margin-top:8px">${monthBars(S)}</div>
       <p class="txt" data-a="rise" style="--d:2400ms">Rekordowy dzień: <b>${dayLabel(S.busiestDay.date, isYears)}</b>, ${fmt(S.busiestDay.n)} ${plural(S.busiestDay.n, 'wiadomość', 'wiadomości', 'wiadomości')}.</p>
     `;
   }, 8000);
 
   card('days', 'lilac', (S, c) => {
     const H = S.heat;
-    const start = toDate(H.start);
-    const max = Math.max(1, ...H.days);
-    let rows = '';
-    let idx = 0;
-    for (let mo = 0; mo < 12; mo++) {
-      const dim = new Date(start.getFullYear(), mo + 1, 0).getDate();
-      let cells = '';
-      for (let d = 0; d < dim; d++, idx++) {
-        const n = H.days[idx] || 0;
-        const future = idx >= H.cutoff;
-        let attr;
-        if (future) attr = 'data-l="f" style="--i:' + idx + ';--o:1;--s:0.55"';
-        else if (!n) attr = 'data-l="0" style="--i:' + idx + ';--o:1;--s:0.5"';
-        else {
-          const lv = Math.min(1, Math.sqrt(n / max));
-          attr = `style="--i:${idx};--o:${(0.35 + lv * 0.65).toFixed(2)};--s:${(0.62 + lv * 0.38).toFixed(2)}"`;
-        }
-        cells += `<i ${attr}></i>`;
-      }
-      rows += `<div class="year__row"><span>${MONTH_SHORT[mo]}</span>${cells}</div>`;
-    }
+    const cutThisYear = !c.all && !!S.cut && new Date(S.cut).getFullYear() === S.year;
     const of = c.all
       ? `w ${H.year}. Od początku: ${fmt(S.activeDays)} ${plural(S.activeDays, 'dzień', 'dni', 'dni')} z wiadomościami.`
-      : `na ${fmt(S.periodDays)} ${plural(S.periodDays, 'dzień', 'dni', 'dni')} ${S.periodDays < 365 ? 'tego roku do dziś' : 'w roku'}`;
+      : cutThisYear
+        ? `na ${fmt(S.periodDays)} ${plural(S.periodDays, 'dzień', 'dni', 'dni')} od ${dayLabel(S.cut)}. Wcześniejszych wiadomości nie ma w pliku.`
+        : `na ${fmt(S.periodDays)} ${plural(S.periodDays, 'dzień', 'dni', 'dni')} ${S.periodDays < 365 ? 'tego roku do dziś' : 'w roku'}`;
     const activeInHeat = c.all ? H.days.filter((n) => n > 0).length : S.activeDays;
     return `
       <div class="lead">${words('Rozmowa żyła przez')}</div>
       ${counter(activeInHeat, { d: 400, cls: 'hero--sm', suffix: ` ${plural(activeInHeat, 'dzień', 'dni', 'dni')}` })}
       <p class="txt" data-a="rise" style="--d:800ms">${of}</p>
-      <div class="year" style="--d:1100ms">${rows}</div>
+      <div class="year" style="--d:1100ms">${heatRows(H)}</div>
       ${S.streak.len >= 3 ? `<p class="txt" data-a="rise" style="--d:2900ms">Najdłuższa seria: <b>${fmt(S.streak.len)} ${plural(S.streak.len, 'dzień', 'dni', 'dni')} z rzędu</b> (${rangeLabel(S.streak.from, S.streak.to, c.all)}).</p>` : ''}
     `;
   }, 8500);
 
   card('clock', 'night', (S, c) => {
-    const max = Math.max(1, ...S.byHour);
-    const R0 = 34;
-    const R1 = 49;
-    let lines = '';
-    S.byHour.forEach((n, h) => {
-      const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
-      const len = Math.max(1.5, (n / max) * (R1 - R0));
-      const x1 = 50 + Math.cos(a) * R0;
-      const y1 = 50 + Math.sin(a) * R0;
-      const x2 = 50 + Math.cos(a) * (R0 + len);
-      const y2 = 50 + Math.sin(a) * (R0 + len);
-      const cls = h === S.peakHour ? 'is-peak' : h < 5 ? 'is-night' : '';
-      lines += `<line class="${cls}" x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" pathLength="1" stroke-dasharray="1" style="--i:${h};--len:1;stroke-width:3.4"/>`;
-    });
-    const labels = [[0, '0'], [6, '6'], [12, '12'], [18, '18']].map(([h, t]) => {
-      const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
-      return `<text x="${(50 + Math.cos(a) * 55).toFixed(1)}" y="${(50 + Math.sin(a) * 55 + 1.6).toFixed(1)}" text-anchor="middle" style="font-size:4.6px">${t}</text>`;
-    }).join('');
     const nightTotal = S.people.reduce((a, p) => a + p.night, 0);
     const nightShare = nightTotal / S.total;
     const owl = [...S.people].sort((a, b) => b.nightShare - a.nightShare)[0];
     return `
       <div class="lead">${words(c.group ? 'Godzina tej grupy' : 'Wasza godzina')}</div>
-      <div class="clock" style="--d:500ms">
-        <svg viewBox="0 0 100 100" aria-hidden="true">${lines}${labels}</svg>
-        <div class="clock__mid"><div class="hero" data-a="stretch" style="--d:1300ms;--chars:5">${S.peakHour}:00</div></div>
-      </div>
+      ${clockSvg(S)}
       <p class="txt" data-a="rise" style="--d:1900ms">Wtedy pada najwięcej wiadomości. Najczęściej piszecie <b>${WD_IN[S.favWeekday]}</b>.</p>
-      ${nightShare >= 0.02 ? `<p class="txt" data-a="rise" style="--d:2600ms">Po północy: <b>${pct(nightShare)}%</b> wiadomości${S.people.length > 1 ? ` — najczęściej nie śpi <b>${esc(owl.short)}</b>` : ''}.</p>` : ''}
+      ${nightShare >= 0.02 ? `<p class="txt" data-a="rise" style="--d:2600ms">Po północy: <b>${pct(nightShare)}%</b> wiadomości${S.people.length > 1 ? `. Najczęściej nie śpi <b>${esc(owl.short)}</b>` : ''}.</p>` : ''}
     `;
   }, 8000);
 
@@ -341,14 +383,11 @@
 
   card('emoji', 'violet', (S, c) => {
     if (S.emoji.length < 3) return null;
-    const [e1, e2, e3, ...rest] = S.emoji;
-    const col = (e, k, d) => `<div><span class="e" data-a="pop" style="--d:${d + 500}ms">${esc(e.e)}</span><span class="col" style="--d:${d}ms">${fmt(e.n)}</span></div>`;
     const per = c.duo && c.A.topEmoji[0] && c.B.topEmoji[0]
       ? `<p class="txt" data-a="rise" style="--d:2800ms">${esc(c.A.short)}: <b>${esc(c.A.topEmoji[0].e)}</b> &nbsp;·&nbsp; ${esc(c.B.short)}: <b>${esc(c.B.topEmoji[0].e)}</b></p>` : '';
     return `
       <div class="lead">${words(c.all ? 'Wasze emoji' : `Emoji roku ${S.year}`)}</div>
-      <div class="podium">${col(e2, 2, 900)}${col(e1, 1, 1300)}${col(e3, 3, 600)}</div>
-      ${rest.length ? `<div class="rest" data-a="rise" style="--d:2200ms">${rest.map((e) => `<span><span class="e2">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>` : ''}
+      ${podium(S.emoji)}
       <p class="txt" data-a="rise" style="--d:2500ms">Łącznie <b>${fmt(S.emojiTotal)}</b> emoji i emotek.</p>
       ${per}
     `;
@@ -384,8 +423,7 @@
     if (S.phrases.length < 3) return null;
     return `
       <div class="lead">${words('Najczęstsze teksty')}</div>
-      <div class="phr" style="margin-top:10px">${S.phrases.slice(0, 4).map((p, i) => `
-        <div class="row" data-a="rise" style="--d:${600 + i * 420}ms"><span class="bubble">${esc(p.t)}</span><span class="cnt">${fmt(p.n)} ${plural(p.n, 'raz', 'razy', 'razy')}</span></div>`).join('')}
+      <div class="phr" style="margin-top:10px">${phraseRows(S.phrases)}
       </div>
     `;
   });
@@ -405,18 +443,10 @@
   }, 8000);
 
   card('media', 'blue', (S) => {
-    const m = S.media;
-    const items = [
-      [m.photos, 'zdjęcie', 'zdjęcia', 'zdjęć'],
-      [m.videos, 'film', 'filmy', 'filmów'],
-      [m.audio, 'głosówka', 'głosówki', 'głosówek'],
-      [m.gifs, 'GIF', 'GIF-y', 'GIF-ów'],
-      [m.stickers, 'naklejka', 'naklejki', 'naklejek'],
-      [m.links, 'link', 'linki', 'linków'],
-    ].filter((x) => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 6);
+    const items = mediaItems(S.media);
     const sum = items.reduce((a, x) => a + x[0], 0);
     if (sum < 10 && S.calls.n === 0) return null;
-    const tiles = items.map((x, i) => `<div class="tile" data-a="rise" style="--d:${500 + i * 160}ms">${counter(x[0], { d: 500 + i * 160, a: 'fade' })}<p>${plural(x[0], x[1], x[2], x[3])}</p></div>`).join('');
+    const tiles = mediaTiles(items);
     const calls = S.calls.n
       ? `<p class="txt" data-a="rise" style="--d:2200ms"><b>${fmt(S.calls.n)}</b> ${plural(S.calls.n, 'połączenie', 'połączenia', 'połączeń')}, razem <b>${durShort(S.calls.sec)}</b>.${S.calls.longest >= 300 ? ` Najdłuższe: ${durShort(S.calls.longest)}.` : ''}</p>` : '';
     return `
@@ -497,7 +527,7 @@
   }, 8500);
 
   card('summary', 'night', (S, c, opts) => {
-    const best = S.bestMonth != null ? (S.monthsMode === 'years' ? S.months[S.bestMonth].label : cap(MONTHS[S.bestMonth])) : '—';
+    const best = S.bestMonth != null ? (S.monthsMode === 'years' ? S.months[S.bestMonth].label : cap(MONTHS[S.bestMonth])) : 'brak';
     const domain = (opts && opts.domain) || 'wrapped.situus.pl';
     const actions = opts && opts.standalone
       ? `<div class="actions"><button class="act act--main" data-act="replay">Obejrzyj jeszcze raz</button></div>`
@@ -525,14 +555,324 @@
     `;
   }, 0);
 
+  /* ================================================================== *
+   * Podsumowanie ogólne: cały Messenger z perspektywy właściciela.
+   * Teksty w 2. osobie i bez czasu przeszłego, żeby nie zgadywać rodzaju.
+   * ================================================================== */
+  const O_CARDS = [];
+  const ocard = (id, pal, fn, dur) => O_CARDS.push({ id, pal, fn, dur: dur || 7500 });
+  function octx(S) {
+    const all = S.year === 'all';
+    const firstYear = new Date(S.range.firstEver).getFullYear();
+    return { all, inY: all ? `Od ${firstYear}` : `W ${S.year}`, many: S.chats.n > 1, names: S.selfShort || 'Mój Messenger' };
+  }
+  const msgs = (n) => plural(n, 'wiadomość', 'wiadomości', 'wiadomości');
+  const rankRows = (list, d0, val) => list.map((p, i) => `
+      <div class="duel__row ${i === 0 ? 'is-lead' : ''}" data-a="rise" style="--d:${d0 + i * 120}ms">
+        <div class="duel__head"><span class="duel__name">${esc(p.short || p.name)}</span><span class="duel__val">${fmt(val(p))}</span></div>
+        <div class="duel__track"><div class="duel__fill" style="--v:${(val(p) / val(list[0])).toFixed(4)};--d:${d0 + 100 + i * 120}ms"></div></div>
+      </div>`).join('');
+
+  ocard('intro', 'night', (S, c) => {
+    const yr = c.all ? 'Od początku' : String(S.year);
+    return `
+    <div class="thread">
+      <div class="bubble" data-a="rise" style="--d:150ms">${c.all ? 'Ej, ile było tych wiadomości przez te wszystkie lata?' : 'Ej, ile było tych wiadomości w tym roku?'}</div>
+      <div class="tb tb--soft" data-a="rise" data-tb data-wait="1100" style="--d:800ms;align-self:flex-end"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">Zaraz zobaczysz</span></div>
+    </div>
+    <div class="intro-year" data-a="stretch-wide" style="--d:2200ms;--chars:${yr.length}">${esc(yr)}</div>
+    <div class="big-name" style="--d:2700ms">${words(c.names)}</div>
+    <p class="txt" data-a="rise" style="--d:3300ms">Messenger Wrapped · ${fmt(S.chats.n)} ${plural(S.chats.n, 'rozmowa', 'rozmowy', 'rozmów')}</p>
+  `;
+  }, 6500);
+
+  ocard('total', 'blue', (S, c) => {
+    const per = S.perDay >= 1 ? `Średnio <b>${fmt(S.perDay, S.perDay < 10 ? 1 : 0)}</b> dziennie.` : `Średnio <b>${fmt(S.perDay * 7, 1)}</b> w tygodniu.`;
+    const a = S.total ? S.sent / S.total : 0;
+    return `
+      <div class="lead">${words(`${c.inY} na Twoim Messengerze padło`)}</div>
+      ${counter(S.total, { d: 500 })}
+      <div class="unit" data-a="rise" style="--d:900ms">${msgs(S.total)}</div>
+      <div class="split" data-a="fade" style="--d:1400ms;margin-top:6px">
+        <div style="--v:${a.toFixed(3)};--d:1500ms">${pct(a)}%</div><div style="--v:${(1 - a).toFixed(3)};--d:1500ms">${pct(1 - a)}%</div>
+      </div>
+      <div class="split-legend" data-a="fade" style="--d:1700ms"><span>Od Ciebie: ${fmt(S.sent)}</span><span>Do Ciebie: ${fmt(S.received)}</span></div>
+      <p class="txt" data-a="rise" style="--d:2200ms">${per}</p>
+      ${yoyChip(S)}
+    `;
+  });
+
+  ocard('first', 'lilac', (S, c) => {
+    const f = S.first;
+    if (!f) return null;
+    const mediaLabel = { photo: 'zdjęcie', video: 'film', mixed: 'zdjęcie lub film', audio: 'wiadomość głosowa', gif: 'GIF', sticker: 'naklejka', link: 'link' }[f.media] || 'załącznik';
+    const emojiOnly = !!f.t && f.t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|‍|️|\s)+$/u.test(f.t);
+    const who = f.mine ? `Ty · ${f.chat}` : f.group ? `${f.s} · ${f.chat}` : f.s;
+    const cls = emojiOnly ? 'bubble--emoji' : f.mine ? 'bubble--grad' : '';
+    return `
+      <div class="lead">${words(c.all ? 'Tak to się zaczęło' : `Tak zaczął się Twój ${S.year}`)}</div>
+      <div class="thread" style="margin-top:10px${f.mine ? ';align-items:flex-end' : ''}">
+        <div class="who" data-a="fade" style="--d:600ms">${esc(who)}</div>
+        <div class="tb tb--soft" data-a="rise" data-tb data-wait="1400" data-grow="bubble" style="--d:700ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text"></span></div>
+        <div class="bubble ${cls}" data-a="${emojiOnly ? 'pop' : 'rise'}" data-after-tb style="--d:0ms;display:none">${f.t ? esc(f.t) : `<i>${mediaLabel}</i>`}</div>
+      </div>
+      <p class="txt" data-a="rise" style="--d:2400ms">${cap(dayLabel(f.ts, c.all))}, godz. ${timeLabel(f.ts)}.${c.all ? ' Pierwsza wiadomość w Twoim pliku.' : ' Pierwsza wiadomość roku.'}</p>
+    `;
+  });
+
+  ocard('people', 'pink', (S, c) => {
+    const ch = S.chats;
+    if (!c.many) return null;
+    const n = S.people;
+    const kinds = ch.groups
+      ? `${fmt(ch.dms)} ${plural(ch.dms, 'rozmowa prywatna', 'rozmowy prywatne', 'rozmów prywatnych')} i ${fmt(ch.groups)} ${plural(ch.groups, 'grupa', 'grupy', 'grup')}`
+      : `${fmt(ch.dms)} ${plural(ch.dms, 'rozmowa prywatna', 'rozmowy prywatne', 'rozmów prywatnych')}`;
+    const fresh = !c.all && ch.newN
+      ? `<p class="txt" data-a="rise" style="--d:2100ms">Nowe w tym roku: <b>${fmt(ch.newN)}</b>${ch.newTop.length ? ` (m.in. ${ch.newTop.map((x) => `<b>${esc(x)}</b>`).join(', ')})` : ''}.</p>` : '';
+    return `
+      <div class="lead">${words(`${c.inY} piszesz z`)}</div>
+      ${counter(n, { d: 400, cls: 'hero--sm', suffix: ` ${plural(n, 'osobą', 'osobami', 'osobami')}` })}
+      <p class="txt" data-a="rise" style="--d:1300ms">${kinds}.</p>
+      ${fresh}
+    `;
+  });
+
+  ocard('top', 'violet', (S) => {
+    const list = S.topPeople;
+    if (list.length < 2) return null;
+    const p = list[0];
+    return `
+      <div class="lead">${words('Z kim piszesz najwięcej?')}</div>
+      <div><div class="tb" data-a="rise" data-tb data-wait="1200" style="--d:500ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${esc(p.short)}</span></div></div>
+      <div class="duel">${rankRows(list, 2200, (x) => x.n)}</div>
+      <p class="txt" data-a="rise" style="--d:3200ms"><b>${esc(p.short)}</b>: ${fmt(p.n)} ${msgs(p.n)}, czyli ${fmt(p.share * 100, p.share < 0.1 ? 1 : 0)}% wszystkich.</p>
+    `;
+  }, 8500);
+
+  ocard('groups', 'coral', (S) => {
+    const g = S.topGroups;
+    if (!g.length || S.chats.groupN < 30) return null;
+    return `
+      <div class="lead">${words(g.length > 1 ? 'Najgłośniejsze grupy' : 'Twoja grupa')}</div>
+      <div><div class="tb" data-a="rise" data-tb data-wait="1200" style="--d:500ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${esc(g[0].name)}</span></div></div>
+      ${g.length > 1 ? `<div class="duel">${rankRows(g, 2100, (x) => x.n)}</div>` : `<p class="txt" data-a="rise" style="--d:2100ms"><b>${fmt(g[0].n)}</b> ${msgs(g[0].n)}, ${g[0].people} ${plural(g[0].people, 'osoba', 'osoby', 'osób')} w grupie.</p>`}
+      <p class="txt" data-a="rise" style="--d:2900ms">W grupach pada <b>${pct(S.chats.groupN / S.total)}%</b> wszystkich wiadomości. Od Ciebie: <b>${fmt(S.chats.groupSent)}</b>.</p>
+    `;
+  }, 8000);
+
+  ocard('months', 'blue', (S, c) => {
+    const nonzero = S.months.filter((x) => x.n > 0).length;
+    if (S.bestMonth == null || nonzero < 2) return null;
+    const best = S.months[S.bestMonth];
+    const isYears = S.monthsMode === 'years';
+    const B = S.busiestDay;
+    const withWho = c.many && B.top ? ` (${fmt(B.topN)} z nich: <b>${esc(B.top)}</b>)` : '';
+    return `
+      <div class="lead">${words(isYears ? 'Najlepszy rok' : 'Najgorętszy miesiąc')}</div>
+      <div class="big-name" data-a="stretch" style="--d:500ms">${isYears ? esc(best.label) : cap(MONTHS[S.bestMonth])}</div>
+      <p class="txt" data-a="rise" style="--d:900ms"><b>${fmt(best.n)}</b> ${msgs(best.n)}.</p>
+      <div class="bars" style="--n:${S.months.length};--d:1200ms;margin-top:8px">${monthBars(S)}</div>
+      <p class="txt" data-a="rise" style="--d:2400ms">Rekordowy dzień: <b>${dayLabel(B.date, isYears)}</b>, ${fmt(B.n)} ${msgs(B.n)}${withWho}.</p>
+    `;
+  }, 8000);
+
+  ocard('days', 'lilac', (S, c) => {
+    const H = S.heat;
+    const active = c.all ? H.days.filter((n) => n > 0).length : S.activeDays;
+    const of = c.all
+      ? `w ${H.year}. Od początku: ${fmt(S.activeDays)} ${plural(S.activeDays, 'dzień', 'dni', 'dni')} z wiadomościami.`
+      : `na ${fmt(S.periodDays)} ${plural(S.periodDays, 'dzień', 'dni', 'dni')} ${S.periodDays < 365 ? 'tego roku do dziś' : 'w roku'}`;
+    return `
+      <div class="lead">${words('Twój Messenger żył przez')}</div>
+      ${counter(active, { d: 400, cls: 'hero--sm', suffix: ` ${plural(active, 'dzień', 'dni', 'dni')}` })}
+      <p class="txt" data-a="rise" style="--d:800ms">${of}</p>
+      <div class="year" style="--d:1100ms">${heatRows(H)}</div>
+      ${S.streak.len >= 3 ? `<p class="txt" data-a="rise" style="--d:2900ms">Najdłuższa seria: <b>${fmt(S.streak.len)} ${plural(S.streak.len, 'dzień', 'dni', 'dni')} z rzędu</b> (${rangeLabel(S.streak.from, S.streak.to, c.all)}).</p>` : ''}
+    `;
+  }, 8500);
+
+  ocard('clock', 'night', (S, c) => {
+    const sent = S.hourOf === 'sent';
+    return `
+      <div class="lead">${words('Twoja godzina')}</div>
+      ${clockSvg(S)}
+      <p class="txt" data-a="rise" style="--d:1900ms">${sent ? 'Wtedy wysyłasz najwięcej wiadomości.' : 'Wtedy pada najwięcej wiadomości.'} Najczęściej piszesz <b>${WD_IN[S.favWeekday]}</b>.</p>
+      ${S.nightShare >= 0.02 ? `<p class="txt" data-a="rise" style="--d:2600ms">Po północy: <b>${pct(S.nightShare)}%</b> Twoich wiadomości.${c.many && S.nightChat ? ` Nocna rozmowa roku: <b>${esc(S.nightChat)}</b>.` : ''}</p>` : ''}
+    `;
+  }, 8000);
+
+  ocard('speed', 'blue', (S, c) => {
+    const R = S.resp;
+    if (R.you == null) return null;
+    const t = durShort(R.you);
+    const fast = c.many && R.fastest.length >= 2 ? R.fastest : null;
+    const rows = fast ? fast.map((p, i) => `
+      <div class="duel__row" data-a="rise" style="--d:${1900 + i * 200}ms">
+        <div class="duel__head"><span class="duel__name">${esc(p.short)}</span></div>
+        <div><div class="tb ${i ? 'tb--soft' : ''}" data-tb data-wait="${900 + i * 400}" style="--d:${1900 + i * 200}ms"><span class="tb__dots"><i></i><i></i><i></i></span><span class="tb__text">${durShort(p.median)}</span></div></div>
+      </div>`).join('') : '';
+    return `
+      <div class="lead">${words('Jak szybko odpisujesz?')}</div>
+      <div class="hero hero--sm" data-a="stretch" style="--d:500ms;--chars:${t.length}">${esc(t)}</div>
+      <p class="txt" data-a="rise" style="--d:1100ms">Tyle zwykle mija, zanim odpiszesz.${R.youFast != null && R.youFast >= 0.1 ? ` W ${pct(R.youFast)}% przypadków w mniej niż minutę.` : ''}</p>
+      ${fast ? `<p class="txt" data-a="rise" style="--d:1700ms">Najszybciej odpisują Ci:</p><div class="duel" style="gap:12px">${rows}</div>` : R.them != null ? `<p class="txt" data-a="rise" style="--d:1700ms">Tobie odpisują zwykle w <b>${durShort(R.them)}</b>.</p>` : ''}
+      <p class="note" data-a="rise" style="--d:${fast ? 3400 : 2300}ms">Mediana czasu odpowiedzi. Przerwy dłuższe niż 6 godzin nie są liczone.</p>
+    `;
+  }, 8500);
+
+  ocard('emoji', 'violet', (S, c) => {
+    if (S.emoji.length < 3) return null;
+    return `
+      <div class="lead">${words(c.all ? 'Twoje emoji' : `Twoje emoji ${S.year}`)}</div>
+      ${podium(S.emoji)}
+      <p class="txt" data-a="rise" style="--d:2500ms">Od Ciebie: <b>${fmt(S.emojiTotal)}</b> emoji i emotek.</p>
+    `;
+  });
+
+  ocard('words', 'pink', (S) => {
+    if (S.words < 120) return null;
+    const pages = Math.round(S.words / 300);
+    return `
+      <div class="lead">${words('Napisane przez Ciebie')}</div>
+      ${counter(S.words, { d: 400 })}
+      <div class="unit" data-a="rise" style="--d:800ms">${plural(S.words, 'słowo', 'słowa', 'słów')}</div>
+      ${pages >= 2 ? `<p class="txt" data-a="rise" style="--d:1800ms">Po wydrukowaniu: książka na <b>${fmt(pages)} ${plural(pages, 'stronę', 'strony', 'stron')}</b>.</p>` : ''}
+      ${S.avgWords ? `<p class="txt" data-a="rise" style="--d:2500ms">Średnio <b>${fmt(S.avgWords, 1)}</b> ${plural(S.avgWords, 'słowo', 'słowa', 'słowa')} na wiadomość.</p>` : ''}
+    `;
+  });
+
+  ocard('vocab', 'coral', (S, c) => {
+    const w = S.words_top.slice(0, 6);
+    if (w.length < 3) return null;
+    return `
+      <div class="lead">${words(c.all ? 'Twoje słowa' : `Twoje słowa ${S.year}`)}</div>
+      <div class="cols" style="margin-top:10px">
+        <div class="wlist">${w.slice(0, 3).map((x, i) => `<div class="wd" data-a="rise" style="--d:${600 + i * 220}ms">${esc(x.w)}<small>${fmt(x.n)}×</small></div>`).join('')}</div>
+        <div class="wlist">${w.slice(3).map((x, i) => `<div class="wd" data-a="rise" style="--d:${1300 + i * 220}ms">${esc(x.w)}<small>${fmt(x.n)}×</small></div>`).join('')}</div>
+      </div>
+      <p class="note" data-a="rise" style="--d:2500ms">Najczęstsze słowa w Twoich wiadomościach, bez spójników i zaimków.</p>
+    `;
+  });
+
+  ocard('phrases', 'lilac', (S) => {
+    if (S.phrases.length < 3) return null;
+    return `
+      <div class="lead">${words('Twoje najczęstsze teksty')}</div>
+      <div class="phr" style="margin-top:10px">${phraseRows(S.phrases)}
+      </div>
+    `;
+  });
+
+  ocard('little', 'night', (S, c) => {
+    if (S.little.length < 2) return null;
+    const rows = S.little.slice(0, 4).map((x, i) => `<div class="lw__row" data-a="rise" style="--d:${500 + i * 300}ms"><span class="lw__w">„${esc(x.label)}”</span><span class="lw__n">${fmt(x.n)}</span>${c.many && x.to ? `<span class="lw__to">najczęściej: <b>${esc(x.to)}</b></span>` : ''}</div>`).join('');
+    return `
+      <div class="lead">${words('Ile razy padło od Ciebie…')}</div>
+      <div class="lw" style="margin-top:8px">${rows}</div>
+      ${S.laughs >= 20 ? `<p class="txt" data-a="rise" style="--d:2400ms">A śmiech (haha, xD, 😂) jest w <b>${fmt(S.laughs)}</b> Twoich ${plural(S.laughs, 'wiadomości', 'wiadomościach', 'wiadomościach')}.</p>` : ''}
+    `;
+  }, 8000);
+
+  ocard('media', 'blue', (S, c) => {
+    const items = mediaItems(S.media);
+    const sum = items.reduce((a, x) => a + x[0], 0);
+    if (sum < 10 && S.calls.n === 0) return null;
+    const C = S.calls;
+    const calls = C.n
+      ? `<p class="txt" data-a="rise" style="--d:2200ms"><b>${fmt(C.n)}</b> ${plural(C.n, 'połączenie', 'połączenia', 'połączeń')}, razem <b>${durShort(C.sec)}</b>.${c.many && C.topWith ? ` Najwięcej przegadanego czasu: <b>${esc(C.topWith)}</b>.` : ''}</p>` : '';
+    return `
+      <div class="lead">${words('Nie tylko tekst')}</div>
+      ${items.length ? `<div class="tiles" style="margin-top:8px">${mediaTiles(items)}</div><p class="note" data-a="rise" style="--d:1900ms">Wysłane przez Ciebie.</p>` : ''}
+      ${calls}
+    `;
+  });
+
+  ocard('reactions', 'pink', (S) => {
+    const R = S.reactions;
+    if (R.given + R.recv < 10) return null;
+    const mine = R.given >= 5;
+    const n = mine ? R.given : R.recv;
+    return `
+      <div class="lead">${words(mine ? 'Twoje reakcje' : 'Reakcje')}</div>
+      ${counter(n, { d: 400 })}
+      <div class="unit" data-a="rise" style="--d:800ms">${plural(n, 'reakcja', 'reakcje', 'reakcji')} ${mine ? 'od Ciebie' : 'na Twoje wiadomości'}</div>
+      ${mine && R.top.length ? `<div class="rest" data-a="rise" style="--d:1500ms;justify-content:flex-start;column-gap:clamp(12px,4cqw,22px);margin-top:6px">${R.top.map((e) => `<span><span class="e2" style="font-size:clamp(28px,8.6cqw,38px)">${esc(e.e)}</span>${fmt(e.n)}</span>`).join('')}</div>` : ''}
+      ${mine && R.recv ? `<p class="txt" data-a="rise" style="--d:2200ms">Na Twoje wiadomości: <b>${fmt(R.recv)}</b> ${plural(R.recv, 'reakcja', 'reakcje', 'reakcji')}.</p>` : ''}
+    `;
+  });
+
+  const SELF_COPY = {
+    night: ['Najlepsze rozmowy zaczynają się u Ciebie po północy.', (v) => `${pct(v)}% Twoich wiadomości między północą a 5:00`],
+    morning: ['Kawa jeszcze się parzy, a Ty już piszesz.', (v) => `${pct(v)}% Twoich wiadomości przed 9:00`],
+    fast: ['Odpisujesz, zanim ekran zdąży zgasnąć.', (v) => `zwykle odpisujesz w ${durShort(v)}`],
+    essay: ['Jedna wiadomość, trzy akapity.', (v) => `średnio ${fmt(v, 1)} słowa na wiadomość`],
+    burst: ['Pięć krótkich wiadomości zamiast jednej długiej.', (v) => `średnio ${fmt(v, 1)} wiadomości z rzędu`],
+    emoji: ['Słowa są przereklamowane.', (v) => `${fmt(v.n)} emoji${v.top ? `, najczęściej ${esc(v.top)}` : ''}`],
+    starter: ['Zwykle to Ty zaczynasz rozmowę.', (v) => `zaczynasz ${pct(v)}% rozmów`],
+    laugh: ['Zawsze masz w zanadrzu jakieś „hahaha”.', (v) => `śmiech w ${pct(v)}% wiadomości`],
+    photo: ['Wolisz pokazać, niż opisać.', (v) => `${fmt(v)} ${plural(v, 'zdjęcie lub film', 'zdjęcia i filmy', 'zdjęć i filmów')}`],
+    voice: ['Po co pisać, skoro można nagrać.', (v) => `${fmt(v)} ${plural(v, 'wiadomość głosowa', 'wiadomości głosowe', 'wiadomości głosowych')}`],
+    react: ['Na każdą wiadomość masz reakcję.', (v) => `${fmt(v)} ${plural(v, 'reakcja', 'reakcje', 'reakcji')}`],
+    curious: ['Zawsze masz jeszcze jedno pytanie.', (v) => `${pct(v)}% Twoich wiadomości to pytania`],
+    regular: ['Zawsze jesteś i zawsze odpisujesz.', (v) => `${fmt(v)} ${plural(v, 'wiadomość', 'wiadomości', 'wiadomości')} od Ciebie`],
+  };
+
+  ocard('persona', 'violet', (S) => {
+    const list = (S.traits || []).slice(0, 2);
+    if (!list.length) return null;
+    return `
+      <div class="lead">${words('Twój typ rozmówcy')}</div>
+      <div style="margin-top:8px">${list.map((p, i) => {
+        const copy = SELF_COPY[p.id] || SELF_COPY.regular;
+        return `<div class="persona" data-a="rise" style="--d:${700 + i * 900}ms">
+          <span class="persona__who">${i ? 'A do tego' : esc(S.selfShort || 'Ty')}</span>
+          <span class="persona__name">${esc(p.name)}</span>
+          <span class="persona__why">${copy[0]} <b>${cap(copy[1](p.value))}</b>.</span>
+        </div>`;
+      }).join('')}</div>
+    `;
+  }, 8500);
+
+  ocard('summary', 'night', (S, c, opts) => {
+    const best = S.bestMonth != null ? (S.monthsMode === 'years' ? S.months[S.bestMonth].label : cap(MONTHS[S.bestMonth])) : 'brak';
+    const domain = (opts && opts.domain) || 'wrapped.situus.pl';
+    const actions = opts && opts.standalone
+      ? `<div class="actions"><button class="act act--main" data-act="replay">Obejrzyj jeszcze raz</button></div>`
+      : `<div class="actions" data-a="rise" style="--d:900ms">
+          <button class="act act--main" data-act="share">Udostępnij na relację</button>
+          <div class="actions__row"><button class="act" data-act="another">Z jedną osobą</button><button class="act" data-act="replay">Od początku</button></div>
+        </div>`;
+    const trait = S.traits && S.traits[0];
+    const topP = c.many ? S.topPeople.slice(0, 3).map((p) => esc(p.short)) : [];
+    return `
+      <div class="sum">
+        <div class="sum__title" data-a="rise" style="--d:100ms">${esc(c.names)}</div>
+        <div class="lead" data-a="rise" style="--d:200ms;font-size:clamp(20px,6cqw,28px)">Messenger Wrapped <em>${c.all ? 'od początku' : esc(S.year)}</em></div>
+        <dl class="sum__grid" data-a="rise" style="--d:350ms">
+          <div><dt>Wiadomości</dt><dd>${fmt(S.total)}</dd></div>
+          <div><dt>Od Ciebie</dt><dd>${fmt(S.sent)}</dd></div>
+          <div><dt>Najlepszy ${S.monthsMode === 'years' ? 'rok' : 'miesiąc'}</dt><dd>${esc(best)}</dd></div>
+          <div><dt>Twoja godzina</dt><dd>${S.peakHour}:00</dd></div>
+          <div><dt>Najdłuższa seria</dt><dd>${fmt(S.streak.len)} ${plural(S.streak.len, 'dzień', 'dni', 'dni')}</dd></div>
+          ${trait ? `<div><dt>Twój typ</dt><dd style="font-size:clamp(18px,5.4cqw,24px)">${esc(trait.name)}</dd></div>` : `<div><dt>Rozmowy</dt><dd>${fmt(S.chats.n)}</dd></div>`}
+          ${topP.length >= 2 ? `<div class="wide"><dt>Osoby roku</dt><dd style="font-size:clamp(18px,5.4cqw,24px)">${topP.join(' · ')}</dd></div>` : ''}
+          ${S.emoji.length ? `<div class="wide"><dt>Emoji</dt><dd>${S.emoji.slice(0, 5).map((e) => esc(e.e)).join(' ')}</dd></div>` : ''}
+        </dl>
+        <div class="sum__foot" data-a="fade" style="--d:500ms"><span>${esc(domain)}</span><span>${S.offline ? 'Policzone bez internetu' : 'Policzone na tym urządzeniu'}</span></div>
+        ${actions}
+      </div>
+    `;
+  }, 0);
+
   const PALS = ['night', 'blue', 'pink', 'violet', 'coral', 'lilac'];
   const PAL_NAMES = { night: 'Noc', blue: 'Niebieski', pink: 'Róż', violet: 'Fiolet', coral: 'Koral', lilac: 'Lila' };
 
   /* Zbudowane karty dla danych (pomija te, na które brakuje danych) */
   function build(S, opts) {
-    const c = ctx(S);
+    const overall = S.kind === 'overall';
+    const c = overall ? octx(S) : ctx(S);
     const out = [];
-    CARDS.forEach((def) => {
+    (overall ? O_CARDS : CARDS).forEach((def) => {
       let html = null;
       try { html = def.fn(S, c, opts || {}); } catch (err) { console.warn('card', def.id, err); html = null; }
       if (html) out.push({ id: def.id, pal: def.pal, dur: def.dur, html });

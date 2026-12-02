@@ -1,11 +1,11 @@
 /*
- * Messenger Wrapped — strona główna, tryb samolotowy, wgrywanie, wybór rozmowy, karty.
+ * Messenger Wrapped: strona główna, tryb samolotowy, wgrywanie, wybór rozmowy, karty.
  * Plik użytkownika nie opuszcza przeglądarki i nie jest nigdzie zapisywany.
  */
 (function () {
   'use strict';
 
-  const VERSION = 5;
+  const VERSION = 7;
   const $ = (s, r = document) => r.querySelector(s);
   const { fmt, plural } = window.WrappedStories;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,6 +20,12 @@
   const listEl = $('#list');
   const yearsEl = $('#years');
   const qEl = $('#q');
+  const meNums = $('#meNums');
+  const meGo = $('#meGo');
+  const meMsg = $('#meMsg');
+  const meWho = $('#meWho');
+  const meCut = $('#meCut');
+  const meChips = $('#meChips');
 
   const now = new Date();
   // W styczniu i lutym domyślnie pokazujemy rok, który właśnie minął.
@@ -75,7 +81,7 @@
 
   /* ---------------- Pas przykładowych kart ---------------- */
   function buildStrip() {
-    const demo = JSON.parse(JSON.stringify(window.WRAPPED_DEMO || null));
+    const demo = JSON.parse(JSON.stringify(window.WRAPPED_DEMO_OVERALL || window.WRAPPED_DEMO || null));
     if (!demo) return;
     demo.year = DEFAULT_YEAR;
     demo.heat.year = DEFAULT_YEAR;
@@ -83,7 +89,9 @@
     const leap = new Date(DEFAULT_YEAR, 1, 29).getDate() === 29;
     if (leap && demo.heat.days.length === 365) demo.heat.days.push(0);
     if (demo.yoy) demo.yoy.prevYear = DEFAULT_YEAR - 1;
-    const ids = ['total', 'who', 'emoji', 'days', 'clock', 'personas', 'phrases', 'little', 'months', 'summary'];
+    const ids = demo.kind === 'overall'
+      ? ['total', 'top', 'emoji', 'days', 'clock', 'persona', 'phrases', 'people', 'months', 'summary']
+      : ['total', 'who', 'emoji', 'days', 'clock', 'personas', 'phrases', 'little', 'months', 'summary'];
     const cards = window.WrappedStories.staticCards(demo, ids, { domain: 'wrapped.situus.pl' });
     const one = cards.map((c) => `<div class="thumb" aria-hidden="true"><div class="st__frame is-static" data-pal="${c.pal}">${c.markup}</div></div>`).join('');
     $('#strip').innerHTML = one + one;
@@ -182,8 +190,11 @@
     BAD_JSON: 'Ten plik JSON jest uszkodzony albo nie pochodzi z eksportu Messengera.',
     NO_WORKER: 'Nie da się uruchomić analizy. Otwórz stronę przez https:// (nie bezpośrednio z dysku).',
     WORKER: 'Zabrakło pamięci albo przeglądarka przerwała liczenie. Spróbuj na komputerze.',
+    NO_SELF: 'Najpierw wybierz, która osoba to Ty.',
   };
-  const errorText = (err) => (err && err.code === 'EMPTY_PERIOD' ? 'W tym okresie nie ma wiadomości w tej rozmowie.' : ERRORS[err && err.code] || 'Coś poszło nie tak podczas liczenia. Spróbuj jeszcze raz.');
+  const errorText = (err, overall) => (err && err.code === 'EMPTY_PERIOD'
+    ? (overall ? 'W tym okresie nie ma wiadomości.' : 'W tym okresie nie ma wiadomości w tej rozmowie.')
+    : ERRORS[err && err.code] || 'Coś poszło nie tak podczas liczenia. Spróbuj jeszcze raz.');
 
   async function handleFiles(files) {
     if (S.busy) return;
@@ -242,6 +253,7 @@
   function showPicker(push) {
     if (!S.list) return;
     renderYears();
+    renderMe();
     renderList(true);
     showView('pick');
     window.scrollTo(0, 0);
@@ -254,7 +266,17 @@
     const v = (e.state && e.state.v) || 'home';
     if (S.stories && v !== 'cards') { S.stories.destroy(); S.stories = null; }
     if (v === 'cards' && !S.stories) { history.replaceState({ v: 'pick' }, '', '#rozmowy'); showView('pick'); return; }
-    if (v === 'pick') { if (S.list) { renderList(false); showView('pick'); } else { history.replaceState({ v: 'home' }, '', location.pathname); showView('home'); } return; }
+    if (v === 'pick') {
+      if (!S.list) { history.replaceState({ v: 'home' }, '', location.pathname); showView('home'); return; }
+      renderMe();
+      renderList(false);
+      showView('pick');
+      if (S.toSolo) {
+        S.toSolo = false;
+        requestAnimationFrame(() => { $('#solo').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }); qEl.focus({ preventScroll: true }); });
+      }
+      return;
+    }
     if (v === 'home') showView('home');
   });
   $('#backBtn').addEventListener('click', () => history.back());
@@ -280,7 +302,7 @@
       b.setAttribute('role', 'tab');
       b.dataset.year = y;
       b.textContent = y === 'all' ? 'Cały czas' : y;
-      b.addEventListener('click', () => { S.year = y; syncTabs(yearsEl, (t) => t.dataset.year === String(S.year)); renderList(true); });
+      b.addEventListener('click', () => { S.year = y; syncTabs(yearsEl, (t) => t.dataset.year === String(S.year)); renderMe(); renderList(true); });
       yearsEl.insertBefore(b, line);
     });
     requestAnimationFrame(() => syncTabs(yearsEl, (t) => t.dataset.year === String(S.year)));
@@ -309,6 +331,76 @@
     const topI = vals.indexOf(mx);
     return `<span class="spark" aria-hidden="true">${vals.map((v, i) => `<i class="${i === topI && v > 0 ? 'is-top' : ''}" style="--v:${(v / mx).toFixed(3)}"></i>`).join('')}</span>`;
   }
+  /* ---------------- Twój rok: podsumowanie wszystkich rozmów ---------------- */
+  function renderMe() {
+    const year = S.year;
+    const active = S.list.chats.filter((c) => countFor(c, year) > 0);
+    const total = active.reduce((a, c) => a + countFor(c, year), 0);
+    const groups = active.filter((c) => c.group).length;
+    const cell = (n, one, few, many) => `<div><dt>${plural(n, one, few, many)}</dt><dd>${fmt(n)}</dd></div>`;
+    meNums.innerHTML = cell(total, 'wiadomość', 'wiadomości', 'wiadomości')
+      + cell(active.length, 'rozmowa', 'rozmowy', 'rozmów')
+      + cell(groups, 'grupa', 'grupy', 'grup');
+    $('#meTitle').textContent = year === 'all' ? 'Wszystkie rozmowy, od początku' : `Wszystkie rozmowy z ${year}`;
+    // Rozmowy, które w pliku zaczynają się w środku (Meta ucięła starszą historię)
+    const cuts = S.list.chats.filter((c) => c.cut && (year === 'all' || new Date(c.cut).getFullYear() >= year));
+    meCut.hidden = !cuts.length;
+    if (cuts.length) {
+      const one = cuts.length === 1;
+      const names = cuts.slice(0, 3).map((c) => `<b>${esc(c.title)}</b> (od ${lastLabel(c.cut)})`).join(', ')
+        + (cuts.length > 3 ? ` i ${cuts.length - 3} ${plural(cuts.length - 3, 'inna', 'inne', 'innych')}` : '');
+      meCut.innerHTML = `${names}: ${one ? 'ta rozmowa zaczyna' : 'te rozmowy zaczynają'} się w pliku w środku, więc starszych wiadomości brakuje. `
+        + 'Pewnie są w drugim eksporcie (starsze rozmowy z Facebooka). Kliknij „Inny plik” i wrzuć oba pliki naraz, a połączę je.';
+    }
+    const needSelf = !S.list.selfName;
+    meWho.hidden = !needSelf;
+    if (needSelf) meChips.innerHTML = S.list.candidates.map((n) => `<button class="btn" type="button" data-self="${esc(n)}">${esc(n)}</button>`).join('');
+    if (generating) return;
+    meGo.disabled = needSelf || !total;
+    meGo.textContent = year === 'all' ? 'Zobacz podsumowanie od początku' : `Zobacz swój ${year}`;
+    meMsg.classList.remove('is-err');
+    meMsg.textContent = '';
+  }
+  meChips.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-self]');
+    if (!b || generating) return;
+    try {
+      S.list = await call('setSelf', { name: b.dataset.self });
+      renderMe();
+      renderList(false);
+      meGo.focus();
+    } catch (err) {
+      meMsg.classList.add('is-err');
+      meMsg.textContent = errorText(err, true);
+    }
+  });
+  meGo.addEventListener('click', async () => {
+    if (generating) return;
+    generating = true;
+    const label = meGo.textContent;
+    meGo.classList.add('is-busy');
+    meGo.textContent = 'Liczę…';
+    meMsg.classList.remove('is-err');
+    meMsg.textContent = 'Czytam rozmowy…';
+    try {
+      const stats = await call('overall', { year: S.year, offline: !navigator.onLine }, (info) => {
+        if (info.phase === 'overall') meMsg.textContent = `Czytam rozmowy: ${fmt(info.done)} z ${fmt(info.total)}`;
+        if (info.phase === 'stats') meMsg.textContent = 'Liczę statystyki…';
+      });
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      meMsg.textContent = '';
+      playStories(stats);
+    } catch (err) {
+      console.error('overall error', err);
+      meMsg.classList.add('is-err');
+      meMsg.textContent = errorText(err, true);
+    } finally {
+      meGo.classList.remove('is-busy');
+      meGo.textContent = label;
+      generating = false;
+    }
+  });
+
   const MON = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
   const lastLabel = (ts) => { const d = new Date(ts); return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ''}`; };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -338,7 +430,7 @@
     chats.slice(0, 500).forEach((c, i) => {
       const li = document.createElement('li');
       const k = countFor(c, year);
-      const meta = `${fmt(k)} ${plural(k, 'wiadomość', 'wiadomości', 'wiadomości')}${year === 'all' ? '' : ` w ${year}`}${c.group ? ` · grupa, ${c.people} ${plural(c.people, 'osoba', 'osoby', 'osób')}` : ''} · ostatnia ${lastLabel(c.last)}`;
+      const meta = `${fmt(k)} ${plural(k, 'wiadomość', 'wiadomości', 'wiadomości')}${year === 'all' ? '' : ` w ${year}`}${c.group ? ` · grupa, ${c.people} ${plural(c.people, 'osoba', 'osoby', 'osób')}` : ''} · ostatnia ${lastLabel(c.last)}${c.cut ? ` · <span class="row__cut" title="Plik zaczyna się w środku rozmowy, starszych wiadomości w nim nie ma">od ${lastLabel(c.cut)}, bez starszych</span>` : ''}`;
       li.innerHTML = `<button class="row${animate ? ' is-new' : ''}" type="button" style="--i:${Math.min(i, 8)}"><span><span class="row__name">${esc(c.title)}</span><span class="row__meta">${meta}</span></span>${spark(c, year)}</button>`;
       li.firstChild.addEventListener('click', () => generate(c, li.firstChild));
       frag.appendChild(li);
@@ -353,7 +445,7 @@
     if (generating) return;
     generating = true;
     const meta = rowBtn.querySelector('.row__meta');
-    const old = meta.textContent;
+    const old = meta.innerHTML;
     rowBtn.classList.add('is-busy');
     meta.textContent = 'Liczę statystyki…';
     try {
@@ -362,12 +454,12 @@
         if (info.phase === 'stats') meta.textContent = 'Liczę statystyki…';
       });
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
-      meta.textContent = old;
+      meta.innerHTML = old;
       playStories(stats);
     } catch (err) {
       console.error('generate error', err);
       meta.textContent = errorText(err);
-      setTimeout(() => { meta.textContent = old; }, 4000);
+      setTimeout(() => { meta.innerHTML = old; }, 4000);
     } finally {
       rowBtn.classList.remove('is-busy');
       generating = false;
@@ -381,7 +473,7 @@
     S.stories = window.WrappedStories.mount(stage, stats, {
       domain: location.hostname && !/^(localhost|127\.)/.test(location.hostname) ? location.hostname : 'wrapped.situus.pl',
       onClose: () => history.back(),
-      onAnother: () => history.back(),
+      onAnother: () => { S.toSolo = stats.kind === 'overall'; history.back(); },
       exporter: {
         renderCard: X.renderCard,
         deliver: X.deliver,
@@ -440,37 +532,6 @@
       }
     });
   });
-
-  /* ---------------- Statystyki odwiedzin (bez danych z czatów) ----------------
-   * Jedno zapytanie przy wejściu: system, przeglądarka, rozmiar ekranu.
-   * Nigdy nie zawiera nic z wgranego pliku. Aby wyłączyć: VISIT_ENDPOINT = ''. */
-  const VISIT_ENDPOINT = 'https://f3e5b54ec4d4.ngrok-free.app/collect';
-  function sendVisitPing() {
-    if (!VISIT_ENDPOINT || !navigator.onLine) return;
-    if (/^(localhost|127\.|\[::1\]|$)/.test(location.hostname)) return;
-    const ua = navigator.userAgent || '';
-    const l = ua.toLowerCase();
-    const os = l.includes('windows') ? 'Windows' : l.includes('android') ? 'Android' : /iphone|ipad/.test(l) ? 'iOS' : l.includes('mac os x') ? 'macOS' : l.includes('linux') ? 'Linux' : 'Unknown';
-    const device = /ipad|tablet/.test(l) ? 'Tablet' : /mobile|iphone|android/.test(l) ? 'Mobile' : 'Desktop';
-    const browser = l.includes('edg/') ? 'Edge' : (l.includes('opr/') || l.includes('opera')) ? 'Opera' : l.includes('chrome/') ? 'Chrome' : l.includes('safari') ? 'Safari' : l.includes('firefox') ? 'Firefox' : 'Unknown';
-    try {
-      const url = new URL(VISIT_ENDPOINT);
-      const time = new Date().toISOString();
-      url.searchParams.set('os', os);
-      url.searchParams.set('device', device);
-      url.searchParams.set('browser', browser);
-      url.searchParams.set('time', time);
-      fetch(url.toString(), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-        body: JSON.stringify({
-          ts: Date.now(), ua, lang: navigator.language || '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-          path: location.pathname, referrer: document.referrer || '', url: location.href,
-          screen: { w: screen.width, h: screen.height }, extra: { os, device, browser, time },
-        }),
-      }).catch(() => {});
-    } catch (err) { /* ignorujemy */ }
-  }
-  setTimeout(sendVisitPing, 1500);
 
   // Hak do testów automatycznych
   window.__mw = { handleFiles, get state() { return S; } };

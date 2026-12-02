@@ -1,5 +1,5 @@
 /*
- * Messenger Wrapped — eksport kart.
+ * Messenger Wrapped: eksport kart.
  * Karta jest rysowana do PNG 1080×1920 (format relacji Instagrama) przez SVG <foreignObject>:
  * przeglądarka sama renderuje dokładnie ten sam HTML i CSS co na ekranie, z osadzonymi fontami.
  * Wszystko lokalnie, bez bibliotek i bez wysyłania czegokolwiek.
@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VERSION = 5;
+  const VERSION = 7;
   const FRAME_W = 405;
   const FRAME_H = 720;
   const OUT_W = 1080;
@@ -49,8 +49,12 @@
     return String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFKD').replace(/[̀-ͯ]/g, '')
       .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'rozmowa';
   }
+  function whoOf(S, sep) {
+    if (S.kind === 'overall') return 'moj rok';
+    return S.group ? S.title : S.people.slice(0, 2).map((p) => p.short).join(sep);
+  }
   function baseName(S) {
-    const who = S.group ? S.title : S.people.slice(0, 2).map((p) => p.short).join('-');
+    const who = whoOf(S, '-');
     return `messenger-wrapped-${S.year === 'all' ? 'caly-czas' : S.year}-${slug(who)}`;
   }
   function hostLabel() {
@@ -186,10 +190,10 @@
     const a = await loadAssets();
     const js = await fetch(`assets/js/stories.js?v=${VERSION}`).then((r) => r.text());
     const data = JSON.stringify(S).replace(/</g, '\\u003c');
-    const who = S.group ? S.title : S.people.slice(0, 2).map((p) => p.short).join(' & ');
+    const who = S.kind === 'overall' ? (S.selfShort || 'Mój rok') : whoOf(S, ' & ');
     const doc = `<!DOCTYPE html>
 <html lang="pl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Messenger Wrapped ${S.year === 'all' ? '' : S.year} — ${esc(who)}</title>
+<title>Messenger Wrapped ${S.year === 'all' ? '' : S.year} · ${esc(who)}</title>
 <style>${a.inlineFonts}\n${a.css}\nbody{margin:0;background:#07060c}</style></head>
 <body><div id="stage"></div>
 <script>${js.replace(/<\/script/gi, '<\\/script')}<\/script>
