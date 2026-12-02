@@ -69,13 +69,7 @@
   isolation: isolate;
 }
 .st__frame *, .st__frame *::before, .st__frame *::after { box-sizing: border-box; margin: 0; padding: 0; }
-/* Ziarno jak na nagraniu */
-.st__frame::after {
-  content: ''; position: absolute; inset: 0; z-index: 26; pointer-events: none;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-  background-size: 180px 180px;
-  opacity: 0.11; mix-blend-mode: overlay;
-}
+/* Ramka kart (ziarno filmowe jest wyłącznie na tle w .card__deco::after, nigdy na napisach) */
 @media (min-width: 640px) and (min-height: 560px) {
   .st__frame {
     height: min(92dvh, 880px);
@@ -215,6 +209,25 @@
 .card.is-out { z-index: 1; pointer-events: none; }
 .card__body { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: stretch; gap: 14px; margin-block: auto; width: 100%; min-width: 0; transform-origin: top center; }
 .card__deco { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+/* Ruchome ziarno filmowe tylko na tle i aurach (pod napisami w .card__body), bez szarej mgły */
+.card__deco::after {
+  content: ''; position: absolute; inset: -60%; z-index: 5; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0'/><feComponentTransfer><feFuncR type='discrete' tableValues='0 1'/><feFuncG type='discrete' tableValues='0 1'/><feFuncB type='discrete' tableValues='0 1'/><feFuncA type='table' tableValues='0.55 0.18 0 0 0.18 0.55'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 200px 200px;
+  opacity: 0.36;
+  will-change: transform;
+}
+.card.is-live .card__deco::after { animation: film-grain 0.65s steps(1) infinite; }
+@keyframes film-grain {
+  0%   { transform: translate(0, 0); }
+  12%  { transform: translate(-7%, -11%); }
+  25%  { transform: translate(9%, -5%); }
+  37%  { transform: translate(-12%, 8%); }
+  50%  { transform: translate(6%, 13%); }
+  62%  { transform: translate(-9%, 4%); }
+  75%  { transform: translate(11%, -9%); }
+  87%  { transform: translate(-4%, -13%); }
+}
 
 /* ---------- Aury ---------- */
 .aura { position: absolute; display: block; }
@@ -842,6 +855,7 @@
   .card.is-live .year__row i { transform: scale(var(--s, 1)); }
   .eq i { animation: none; transform: scaleY(0.6); }
   .st__mark.is-swap > span { animation: none; }
+  .card.is-live .card__deco::after, .card.is-live .poster::before { animation: none; }
 }
 
 /* ================================================================== *
@@ -923,6 +937,7 @@ button.st__mark:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 }
 .sumx__track::-webkit-scrollbar { display: none; }
 .poster {
+  position: relative; isolation: isolate;
   flex: 0 0 var(--pw); width: var(--pw); aspect-ratio: 9 / 16;
   scroll-snap-align: center; scroll-snap-stop: always;
   container-type: inline-size;
@@ -932,6 +947,15 @@ button.st__mark:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   box-shadow: 0 30px 60px -24px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.05);
   text-align: left; cursor: pointer;
 }
+.poster::before {
+  content: ''; position: absolute; inset: -40%; z-index: 0; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0'/><feComponentTransfer><feFuncR type='discrete' tableValues='0 1'/><feFuncG type='discrete' tableValues='0 1'/><feFuncB type='discrete' tableValues='0 1'/><feFuncA type='table' tableValues='0.55 0.18 0 0 0.18 0.55'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 200px 200px;
+  opacity: 0.34;
+  will-change: transform;
+}
+.card.is-live .poster::before { animation: film-grain 0.65s steps(1) infinite; }
+.poster > * { position: relative; z-index: 1; }
 .poster__art { position: relative; display: grid; place-items: center; overflow: hidden; isolation: isolate; }
 .poster__art::before {
   content: ''; position: absolute; inset: -16%; z-index: -1;
